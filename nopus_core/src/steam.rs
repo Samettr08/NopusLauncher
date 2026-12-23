@@ -306,7 +306,7 @@ pub fn scan_lua_games(steam_root: &Path, installed_ids: &HashSet<String>) -> Vec
     out
 }
 
-pub fn restart_steam(steam_root: Option<&Path>) -> ActionResult {
+pub fn stop_steam() {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -314,16 +314,29 @@ pub fn restart_steam(steam_root: Option<&Path>) -> ActionResult {
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
         let _ = Command::new("taskkill")
-            .args(["/F", "/IM", "steam.exe"])
+            .args(["/F", "/IM", "steam.exe", "/T"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/IM", "steamwebhelper.exe"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+    }
+}
 
-        std::thread::sleep(std::time::Duration::from_millis(900));
+pub fn restart_steam(steam_root: Option<&Path>) -> ActionResult {
+    #[cfg(windows)]
+    {
+        use std::process::Command;
 
-        let steam_exe = steam_root
-            .map(|p| p.join("steam.exe"))
-            .filter(|p| p.exists())
-            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)\Steam\steam.exe"));
+        stop_steam();
+
+        let steam_dir = steam_root
+            .map(|p| p.to_path_buf())
+            .filter(|p| p.join("steam.exe").exists())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)\Steam"));
+        let steam_exe = steam_dir.join("steam.exe");
 
         if !steam_exe.exists() {
             return ActionResult {
@@ -332,7 +345,7 @@ pub fn restart_steam(steam_root: Option<&Path>) -> ActionResult {
             };
         }
 
-        match Command::new(&steam_exe).spawn() {
+        match Command::new(&steam_exe).current_dir(&steam_dir).spawn() {
             Ok(_) => ActionResult {
                 ok: true,
                 message: "Steam yeniden başlatıldı.".into(),

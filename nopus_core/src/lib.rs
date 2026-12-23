@@ -263,6 +263,7 @@ pub extern "C" fn nopus_fix_all(custom_steam_path: *const c_char) -> *mut c_char
             message: "Steam kurulum klasörü bulunamadı.".into(),
         });
     };
+    steam::stop_steam();
     let install_res = opensteamtool::install_opensteamtool(&root);
     if !install_res.ok {
         return to_c_json(&install_res);

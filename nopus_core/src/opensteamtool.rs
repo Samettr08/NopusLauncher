@@ -83,7 +83,39 @@ pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
     }
 }
 
+fn is_pe_x64(path: &Path) -> Option<bool> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
+        return None;
+    }
+    let pe_offset = u32::from_le_bytes(bytes[0x3C..0x40].try_into().ok()?) as usize;
+    if bytes.len() < pe_offset + 6 || &bytes[pe_offset..pe_offset + 4] != b"PE\0\0" {
+        return None;
+    }
+    let machine = u16::from_le_bytes(bytes[pe_offset + 4..pe_offset + 6].try_into().ok()?);
+    match machine {
+        0x8664 => Some(true),  // IMAGE_FILE_MACHINE_AMD64 (64-bit)
+        0x014c => Some(false), // IMAGE_FILE_MACHINE_I386 (32-bit)
+        _ => None,
+    }
+}
+
 pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
+    let steamui = steam_root.join("steamui.dll");
+    if is_pe_x64(&steamui) == Some(false) {
+        for dll in ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll"] {
+            let p = steam_root.join(dll);
+            if is_pe_x64(&p) == Some(true) {
+                let _ = fs::remove_file(&p);
+            }
+        }
+        return ActionResult {
+            ok: false,
+            message: "Steam istemciniz 32-bit (x86) olduğu için 64-bit altyapı DLL'leri 'Failed to load steamui.dll' hatasına yol açar. Uyumsuz DLL'ler temizlendi. Steam Ayarlar > Arayüz üzerinden Steam 64-bit / Beta istemcisine geçin."
+                .into(),
+        };
+    }
+
     let resp = ureq::get(OPENSTEAMTOOL_RELEASE_URL)
         .set("User-Agent", "NopusLauncher/0.1")
         .call();

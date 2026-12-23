@@ -281,30 +281,31 @@ impl NopusDll {
     }
 }
 
+fn show_error_box(title: &str, msg: &str) {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut core::ffi::c_void,
+                text: *const u16,
+                caption: *const u16,
+                utype: u32,
+            ) -> i32;
+        }
+        let t: Vec<u16> = OsStr::new(msg).encode_wide().chain(Some(0)).collect();
+        let c: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
+        unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x10) };
+    }
+    eprintln!("{}: {}", title, msg);
+}
+
 fn main() {
     let dll = Arc::new(match NopusDll::load() {
         Ok(d) => d,
         Err(e) => {
-            #[cfg(windows)]
-            {
-                use std::ffi::OsStr;
-                use std::os::windows::ffi::OsStrExt;
-                extern "system" {
-                    fn MessageBoxW(
-                        hwnd: *mut core::ffi::c_void,
-                        text: *const u16,
-                        caption: *const u16,
-                        utype: u32,
-                    ) -> i32;
-                }
-                let t: Vec<u16> = OsStr::new(&e).encode_wide().chain(Some(0)).collect();
-                let c: Vec<u16> = OsStr::new("NopusLauncher Hatası")
-                    .encode_wide()
-                    .chain(Some(0))
-                    .collect();
-                unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x10) };
-            }
-            eprintln!("{}", e);
+            show_error_box("NopusLauncher Hatası", &e);
             return;
         }
     });
@@ -312,21 +313,41 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
+    let window = match WindowBuilder::new()
         .with_title("NopusLauncher")
         .with_inner_size(LogicalSize::new(1180.0, 760.0))
         .with_min_inner_size(LogicalSize::new(920.0, 600.0))
         .with_decorations(false)
-        .with_transparent(true)
+        .with_transparent(false)
         .build(&event_loop)
-        .expect("Pencere oluşturulamadı");
+    {
+        Ok(w) => w,
+        Err(e) => {
+            show_error_box("Pencere Hatası", &format!("Pencere oluşturulamadı: {}", e));
+            return;
+        }
+    };
+
+    let web_data_dir = dirs::data_local_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("NopusLauncher")
+        .join("WebView2");
+    let _ = std::fs::create_dir_all(&web_data_dir);
+    let mut web_context = wry::WebContext::new(Some(web_data_dir));
 
     let dll_ipc = Arc::clone(&dll);
     let proxy_ipc = proxy.clone();
 
-    let webview = WebViewBuilder::new()
-        .with_transparent(true)
-        .with_html(INDEX_HTML)
+    let webview = match WebViewBuilder::with_web_context(&mut web_context)
+        .with_background_color((23, 29, 37, 255))
+        .with_custom_protocol("nopus".into(), |_webview_id, _request| {
+            wry::http::Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .body(std::borrow::Cow::Borrowed(INDEX_HTML.as_bytes()))
+                .unwrap()
+        })
+        .with_url("http://nopus.localhost/")
         .with_ipc_handler(move |req| {
             let body = req.body();
             let Ok(parsed) = serde_json::from_str::<IpcRequest>(body) else {
@@ -418,7 +439,16 @@ fn main() {
             });
         })
         .build(&window)
-        .expect("WebView oluşturulamadı");
+    {
+        Ok(wv) => wv,
+        Err(e) => {
+            show_error_box(
+                "WebView2 Hatası",
+                &format!("WebView2 başlatılamadı (Microsoft Edge WebView2 Runtime kurulu olduğundan emin olun): {}", e),
+            );
+            return;
+        }
+    };
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;

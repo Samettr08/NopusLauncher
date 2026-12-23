@@ -4,7 +4,7 @@
     Id="*"
     Name="NopusLauncher"
     Language="1033"
-    Version="3.0.4"
+    Version="3.0.5"
     Manufacturer="Guestiyy"
     UpgradeCode="8F4C9E12-7B3A-4D21-9A66-4E91C2B011A7">
 
@@ -12,13 +12,15 @@
       InstallerVersion="200"
       Compressed="yes"
       InstallScope="perMachine"
-      Description="NopusLauncher - OpenSteamTool Tabanli Oyun Baslatici"
+      Description="NopusLauncher - Steam Baslatici"
       Comments="Yapimcilar: Guestiyy (github.com/Samettr08)" />
 
+    <MajorUpgrade DowngradeErrorMessage="Daha yeni bir NopusLauncher surumu zaten kurulu." />
     <Media Id="1" Cabinet="nopus.cab" EmbedCab="yes" />
 
     <Icon Id="NopusIcon.ico" SourceFile="assets/nopus_logo.ico" />
     <Property Id="ARPPRODUCTICON" Value="NopusIcon.ico" />
+    <Property Id="REINSTALLMODE" Value="amus" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">

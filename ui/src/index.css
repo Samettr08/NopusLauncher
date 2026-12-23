@@ -1,0 +1,152 @@
+:root {
+  --steam-bg-darkest: #0e141b;
+  --steam-bg-header: #171d25;
+  --steam-bg-main: #1b2838;
+  --steam-bg-panel: #16202d;
+  --steam-bg-card: #1f2f42;
+  --steam-bg-hover: #2a475e;
+  --steam-blue: #1a9fff;
+  --steam-blue-light: #66c0f4;
+  --steam-green: #5c7e10;
+  --steam-green-bright: #75b022;
+  --steam-text: #dcdedf;
+  --steam-text-muted: #8f98a0;
+  --steam-border: rgba(255, 255, 255, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  background: var(--steam-bg-darkest);
+  color: var(--steam-text);
+  font-family: "Motiva Sans", "Segoe UI", Arial, Helvetica, sans-serif;
+  overflow: hidden;
+}
+
+.steam-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #171d25 0%, #1b2838 220px, #141c27 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.steam-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 3px;
+  border: none;
+  background: rgba(103, 193, 245, 0.16);
+  color: #67c1f5;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.steam-btn:hover:not(:disabled) {
+  background: #67c1f5;
+  color: #101822;
+}
+
+.steam-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.steam-btn-blue {
+  background: linear-gradient(90deg, #06bfff 0%, #2d73ff 100%);
+  color: #ffffff;
+}
+
+.steam-btn-blue:hover:not(:disabled) {
+  background: linear-gradient(90deg, #2ecaff 0%, #4b8bff 100%);
+  color: #ffffff;
+}
+
+.steam-btn-green {
+  background: linear-gradient(90deg, #75b022 0%, #588a1b 100%);
+  color: #ffffff;
+}
+
+.steam-btn-green:hover:not(:disabled) {
+  background: linear-gradient(90deg, #8ed629 0%, #6aa621 100%);
+  color: #ffffff;
+}
+
+.steam-btn-danger {
+  background: rgba(220, 38, 38, 0.22);
+  color: #fca5a5;
+}
+
+.steam-btn-danger:hover:not(:disabled) {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.steam-input {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #101720;
+  color: #ffffff;
+  font-size: 13px;
+  outline: none;
+}
+
+.steam-input:focus {
+  border-color: var(--steam-blue);
+}
+
+.steam-panel {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--steam-border);
+  border-radius: 4px;
+}
+
+.steam-card {
+  background: #16202d;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+}
+
+.steam-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(102, 192, 244, 0.45);
+  background: #1f2f42;
+}
+
+.scroll-area {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3d4d5d #121a24;
+}
+
+.scroll-area::-webkit-scrollbar {
+  width: 8px;
+}
+
+.scroll-area::-webkit-scrollbar-track {
+  background: #121a24;
+}
+
+.scroll-area::-webkit-scrollbar-thumb {
+  background: #3d4d5d;
+  border-radius: 4px;
+}

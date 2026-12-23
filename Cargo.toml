@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "nopus_core",
+    "nopus_app",
+    "nopus_uninstall",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

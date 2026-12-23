@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="NopusLauncher"
+    Language="1033"
+    Version="0.3.0"
+    Manufacturer="Guestiyy"
+    UpgradeCode="8F4C9E12-7B3A-4D21-9A66-4E91C2B011A7">
+
+    <Package
+      InstallerVersion="200"
+      Compressed="yes"
+      InstallScope="perMachine"
+      Description="NopusLauncher - OpenSteamTool Tabanli Oyun Baslatici"
+      Comments="Yapimcilar: Guestiyy (github.com/Samettr08)" />
+
+    <Media Id="1" Cabinet="nopus.cab" EmbedCab="yes" />
+
+    <Icon Id="NopusIcon.ico" SourceFile="assets/nopus_logo.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NopusIcon.ico" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="NopusLauncher">
+          <Component Id="MainFiles" Guid="A2D1F4B8-1234-4E5F-8A9B-112233445566" Win64="yes">
+            <File Id="NopusExe" Source="dist_win/Nopus.exe" KeyPath="yes">
+              <Shortcut
+                Id="DesktopShortcut"
+                Directory="DesktopFolder"
+                Name="NopusLauncher"
+                WorkingDirectory="INSTALLDIR"
+                Icon="NopusIcon.ico" />
+              <Shortcut
+                Id="StartMenuShortcut"
+                Directory="ProgramMenuDir"
+                Name="NopusLauncher"
+                WorkingDirectory="INSTALLDIR"
+                Icon="NopusIcon.ico" />
+            </File>
+            <File Id="NopusDll" Source="dist_win/nopus.dll" />
+            <File Id="WebView2LoaderDll" Source="dist_win/WebView2Loader.dll" />
+            <File Id="NopusUninstallExe" Source="dist_win/nopusunistall.exe">
+              <Shortcut
+                Id="UninstallShortcut"
+                Directory="ProgramMenuDir"
+                Name="NopusLauncher Kaldir"
+                WorkingDirectory="INSTALLDIR"
+                Icon="NopusIcon.ico" />
+            </File>
+          </Component>
+        </Directory>
+      </Directory>
+
+      <Directory Id="DesktopFolder" Name="Desktop" />
+      <Directory Id="ProgramMenuFolder" Name="Programs">
+        <Directory Id="ProgramMenuDir" Name="NopusLauncher">
+          <Component Id="StartMenuClean" Guid="C3E2A5D9-5678-4F12-9B3C-667788990011">
+            <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\Guestiyy\NopusLauncher" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Complete" Level="1">
+      <ComponentRef Id="MainFiles" />
+      <ComponentRef Id="StartMenuClean" />
+    </Feature>
+  </Product>
+</Wix>

@@ -125,6 +125,21 @@ fn main() {
             if lua_dir.exists() && fs::remove_dir_all(&lua_dir).is_ok() {
                 removed.push("Steam\\config\\lua".to_string());
             }
+
+            if let Ok(entries) = fs::read_dir(steam_root.join("steamapps")) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if name.starts_with("appmanifest_") && name.ends_with(".acf") {
+                            if let Ok(body) = fs::read_to_string(&p) {
+                                if body.contains("\"NopusManaged\"") && fs::remove_file(&p).is_ok() {
+                                    removed.push(name.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 3. Remove Desktop and Start Menu shortcuts

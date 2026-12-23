@@ -348,13 +348,11 @@ pub fn restart_steam(steam_root: Option<&Path>) -> ActionResult {
             };
         }
 
-        if !crate::opensteamtool::is_steam_64bit(&steam_dir) {
-            if let Err(e) = crate::opensteamtool::clean_legacy_steam_dlls(&steam_dir) {
-                return ActionResult {
-                    ok: false,
-                    message: e,
-                };
-            }
+        if let Err(e) = crate::opensteamtool::clean_legacy_steam_dlls(&steam_dir) {
+            return ActionResult {
+                ok: false,
+                message: e,
+            };
         }
 
         if !steam_dir.join("steamui.dll").exists() {

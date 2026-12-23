@@ -1,37 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{Cursor, Read};
 use std::path::Path;
 
 use crate::depotkeys;
 use crate::steam::ActionResult;
-
-pub const OPENSTEAMTOOL_RELEASE_URL: &str =
-    "https://github.com/OpenSteam001/OpenSteamTool/releases/download/1.4.8/OpenSteamTool-1.4.8-Release.zip";
-
-const DEFAULT_TOML: &str = r#"# OpenSteamTool configuration (managed by NopusLauncher)
-[log]
-level = "info"
-
-[manifest]
-url = "opensteamtool"
-timeout_resolve_ms = 5000
-timeout_connect_ms = 5000
-timeout_send_ms = 10000
-timeout_recv_ms = 10000
-
-[stats]
-enable_api = true
-
-[lua]
-paths = []
-
-[inject]
-enabled = false
-
-[cloud]
-enabled = false
-"#;
 
 #[derive(Serialize)]
 pub struct InfraStatus {
@@ -94,29 +66,6 @@ fn has_legacy_hijack_dll(steam_root: &Path) -> bool {
     false
 }
 
-fn is_pe_64bit(path: &Path) -> Option<bool> {
-    let bytes = fs::read(path).ok()?;
-    if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
-        return None;
-    }
-    let pe_off = u32::from_le_bytes(bytes[0x3C..0x40].try_into().ok()?) as usize;
-    if bytes.len() < pe_off + 6 || &bytes[pe_off..pe_off + 4] != b"PE\0\0" {
-        return None;
-    }
-    let machine = u16::from_le_bytes(bytes[pe_off + 4..pe_off + 6].try_into().ok()?);
-    match machine {
-        0x8664 => Some(true),  // IMAGE_FILE_MACHINE_AMD64
-        0x014c => Some(false), // IMAGE_FILE_MACHINE_I386
-        _ => None,
-    }
-}
-
-pub fn is_steam_64bit(steam_root: &Path) -> bool {
-    let exe_64 = is_pe_64bit(&steam_root.join("steam.exe")).unwrap_or(false);
-    let ui_64 = is_pe_64bit(&steam_root.join("steamui.dll")).unwrap_or(false);
-    exe_64 && ui_64
-}
-
 pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
     let Some(root) = steam_root else {
         return InfraStatus {
@@ -136,23 +85,6 @@ pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
     let config_vdf = root.join("config").join("config.vdf").exists();
     let legacy_dirty = has_legacy_hijack_dll(root);
 
-    if is_steam_64bit(root) {
-        let dwmapi_present = root.join("dwmapi.dll").exists();
-        let xinput_present = root.join("xinput1_4.dll").exists();
-        let core_dll_present = root.join("OpenSteamTool.dll").exists();
-        let toml_present = root.join("opensteamtool.toml").exists();
-        return InfraStatus {
-            steam_found: true,
-            steam_path: root.to_string_lossy().to_string(),
-            dwmapi_present,
-            xinput_present,
-            core_dll_present,
-            toml_present,
-            lua_dir_present,
-            ready: dwmapi_present && core_dll_present && toml_present && lua_dir_present,
-        };
-    }
-
     InfraStatus {
         steam_found: true,
         steam_path: root.to_string_lossy().to_string(),
@@ -166,103 +98,8 @@ pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
 }
 
 pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
-    // Stop Steam first so DLLs are not locked
     crate::steam::stop_steam();
 
-    let lua_dir = steam_root.join("config").join("lua");
-    if let Err(e) = fs::create_dir_all(&lua_dir) {
-        return ActionResult {
-            ok: false,
-            message: format!("Kütüphane klasörü oluşturulamadı: {}", e),
-        };
-    }
-
-    let depotcache = steam_root.join("depotcache");
-    let _ = fs::create_dir_all(&depotcache);
-
-    let vdf_path = steam_root.join("config").join("config.vdf");
-    let vdf_bak = steam_root.join("config").join("config.vdf.nopus_bak");
-    if vdf_path.exists() && !vdf_bak.exists() {
-        let _ = fs::copy(&vdf_path, &vdf_bak);
-    }
-
-    if !steam_root.join("steamui.dll").exists() {
-        let _ = clean_legacy_steam_dlls(steam_root);
-        return ActionResult {
-            ok: false,
-            message: format!(
-                "{} içinde steamui.dll bulunamadı. Steam kurulumunu doğrulayın.",
-                steam_root.display()
-            ),
-        };
-    }
-
-    // Check if Steam client is 64-bit; OpenSteamTool 1.4.8 is x64-only
-    if is_steam_64bit(steam_root) {
-        let resp = match ureq::get(OPENSTEAMTOOL_RELEASE_URL).call() {
-            Ok(r) => r,
-            Err(e) => {
-                return ActionResult {
-                    ok: false,
-                    message: format!("OpenSteamTool indirilemedi: {}", e),
-                };
-            }
-        };
-        let mut zip_bytes = Vec::new();
-        if let Err(e) = resp.into_reader().read_to_end(&mut zip_bytes) {
-            return ActionResult {
-                ok: false,
-                message: format!("OpenSteamTool arşivi okunamadı: {}", e),
-            };
-        }
-        let mut archive = match zip::ZipArchive::new(Cursor::new(zip_bytes)) {
-            Ok(a) => a,
-            Err(e) => {
-                return ActionResult {
-                    ok: false,
-                    message: format!("ZIP açılamadı: {}", e),
-                };
-            }
-        };
-        for i in 0..archive.len() {
-            if let Ok(mut file) = archive.by_index(i) {
-                let name = file.name().to_string();
-                if matches!(
-                    name.as_str(),
-                    "dwmapi.dll" | "xinput1_4.dll" | "OpenSteamTool.dll"
-                ) {
-                    let mut buf = Vec::new();
-                    if file.read_to_end(&mut buf).is_ok() {
-                        if let Err(e) = fs::write(steam_root.join(&name), &buf) {
-                            return ActionResult {
-                                ok: false,
-                                message: format!("{} yazılamadı: {}", name, e),
-                            };
-                        }
-                    }
-                }
-            }
-        }
-        let lua_escaped = lua_dir.to_string_lossy().replace('\\', "/");
-        let toml_body = DEFAULT_TOML.replace(
-            "paths = []",
-            &format!("paths = [\"{}\"]", lua_escaped),
-        );
-        let _ = fs::write(steam_root.join("opensteamtool.toml"), toml_body.as_bytes());
-        let _ = fs::write(
-            steam_root.join("nopus_infra.json"),
-            r#"{"engine":"OpenSteamTool-x64","version":"3.2.1"}"#,
-        );
-        return ActionResult {
-            ok: true,
-            message: format!(
-                "64-bit Steam algılandı! OpenSteamTool x64 kuruldu -> {}",
-                steam_root.display()
-            ),
-        };
-    }
-
-    // 32-bit Steam: MUST remove x64 hijack DLLs to prevent 'Failed to load steamui.dll'
     let removed = match clean_legacy_steam_dlls(steam_root) {
         Ok(r) => r,
         Err(e) => {
@@ -273,22 +110,50 @@ pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
         }
     };
 
+    let lua_dir = steam_root.join("config").join("lua");
+    if let Err(e) = fs::create_dir_all(&lua_dir) {
+        return ActionResult {
+            ok: false,
+            message: format!("Kütüphane klasörü oluşturulamadı: {}", e),
+        };
+    }
+
+    let _ = fs::create_dir_all(steam_root.join("depotcache"));
+    let _ = fs::create_dir_all(steam_root.join("steamapps").join("common"));
+
+    let vdf_path = steam_root.join("config").join("config.vdf");
+    let vdf_bak = steam_root.join("config").join("config.vdf.nopus_bak");
+    if vdf_path.exists() && !vdf_bak.exists() {
+        let _ = fs::copy(&vdf_path, &vdf_bak);
+    }
+
+    if !steam_root.join("steamui.dll").exists() {
+        return ActionResult {
+            ok: false,
+            message: format!(
+                "{} içinde steamui.dll bulunamadı. Steam kurulumunu doğrulayın.",
+                steam_root.display()
+            ),
+        };
+    }
+
     let _ = fs::write(
         steam_root.join("nopus_infra.json"),
-        r#"{"engine":"NopusNative-x86safe","version":"3.2.1"}"#,
+        r#"{"engine":"NopusEngine","version":"3.3.0"}"#,
     );
 
     let cleaned_note = if removed.is_empty() {
         "temiz".to_string()
     } else {
-        format!("{} uyumsuz x64 DLL temizlendi", removed.len())
+        format!("{} eski DLL temizlendi", removed.len())
     };
 
     ActionResult {
         ok: true,
         message: format!(
-            "Steam 32-bit (x86) algılandı ({}). Çökme önlendi; oyunların Steam kütüphanesinde görünmesi için Steam > Ayarlar > Arayüz/Hesap > Beta'dan 64-bit Steam'e geçip tekrar Fix'e basın.",
-            cleaned_note
+            "NopusEngine v3.3.0 kuruldu ({}) -> {}",
+            cleaned_note,
+            steam_root.display()
         ),
     }
 }
@@ -357,6 +222,7 @@ pub fn write_game_lua(
     }
 
     let _ = inject_keys_into_config_vdf(steam_root, &kv_pairs);
+    let _ = ensure_appmanifest_acf(steam_root, clean_app);
 
     let target_file = lua_dir.join(format!("{}.lua", clean_app));
     let body = lines.join("\n") + "\n";
@@ -365,7 +231,7 @@ pub fn write_game_lua(
         Ok(_) => ActionResult {
             ok: true,
             message: format!(
-                "{} kütüphaneye eklendi ({} depot/DLC kaydı)",
+                "{} kütüphaneye eklendi ({} depot/DLC + appmanifest)",
                 clean_app,
                 written_depots.len()
             ),
@@ -375,6 +241,65 @@ pub fn write_game_lua(
             message: format!("Kayıt yazılamadı: {}", e),
         },
     }
+}
+
+fn fetch_steam_app_name(app_id: &str) -> String {
+    let url = format!(
+        "https://store.steampowered.com/api/appdetails?appids={}&filters=basic&l=english",
+        app_id
+    );
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(3))
+        .build();
+    if let Ok(resp) = agent.get(&url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(name) = val
+                .get(app_id)
+                .and_then(|x| x.get("data"))
+                .and_then(|d| d.get("name"))
+                .and_then(|n| n.as_str())
+            {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.replace('"', "");
+                }
+            }
+        }
+    }
+    format!("Nopus App {}", app_id)
+}
+
+fn ensure_appmanifest_acf(steam_root: &Path, app_id: &str) -> std::io::Result<()> {
+    let steamapps = steam_root.join("steamapps");
+    fs::create_dir_all(steamapps.join("common"))?;
+    let acf_path = steamapps.join(format!("appmanifest_{}.acf", app_id));
+    if acf_path.exists() {
+        return Ok(());
+    }
+
+    let app_name = fetch_steam_app_name(app_id);
+    let safe_dir: String = app_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let install_dir = if safe_dir.trim().is_empty() {
+        format!("App_{}", app_id)
+    } else {
+        safe_dir.trim().to_string()
+    };
+    let _ = fs::create_dir_all(steamapps.join("common").join(&install_dir));
+
+    let acf = format!(
+        "\"AppState\"\n{{\n\t\"appid\"\t\t\"{}\"\n\t\"Universe\"\t\t\"1\"\n\t\"name\"\t\t\"{}\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"{}\"\n\t\"LastUpdated\"\t\t\"0\"\n\t\"SizeOnDisk\"\t\t\"0\"\n\t\"NopusManaged\"\t\t\"1\"\n}}\n",
+        app_id, app_name, install_dir
+    );
+    fs::write(&acf_path, acf.as_bytes())
 }
 
 fn inject_keys_into_config_vdf(steam_root: &Path, pairs: &[(String, String)]) -> std::io::Result<()> {
@@ -421,6 +346,16 @@ pub fn remove_game_lua(steam_root: &Path, app_id: &str) -> ActionResult {
         .join("config")
         .join("lua")
         .join(format!("{}.lua", clean_app));
+    let acf_path = steam_root
+        .join("steamapps")
+        .join(format!("appmanifest_{}.acf", clean_app));
+    if acf_path.exists() {
+        if let Ok(body) = fs::read_to_string(&acf_path) {
+            if body.contains("\"NopusManaged\"") {
+                let _ = fs::remove_file(&acf_path);
+            }
+        }
+    }
     if !target_file.exists() {
         return ActionResult {
             ok: false,

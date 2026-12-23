@@ -37,24 +37,34 @@ body,
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, #171d25 0%, #1b2838 220px, #141c27 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #1b2838;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.steam-store-bg {
+  background: radial-gradient(ellipse 90% 420px at 50% 0%, rgba(42, 71, 94, 0.55) 0%, #1b2838 72%, #16202d 100%);
+}
+
+.steam-store-subnav {
+  background: linear-gradient(90deg, rgba(62, 103, 150, 0.92) 11%, rgba(58, 120, 177, 0.85) 55%, rgba(15, 33, 110, 0.92) 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  border-radius: 2px;
 }
 
 .steam-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 7px 14px;
-  border-radius: 3px;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 2px;
   border: none;
   background: rgba(103, 193, 245, 0.16);
   color: #67c1f5;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .steam-btn:hover:not(:disabled) {
@@ -99,7 +109,7 @@ body,
 
 .steam-input {
   width: 100%;
-  padding: 8px 12px;
+  padding: 7px 11px;
   border-radius: 3px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: #101720;
@@ -115,21 +125,47 @@ body,
 .steam-panel {
   background: rgba(0, 0, 0, 0.28);
   border: 1px solid var(--steam-border);
-  border-radius: 4px;
+  border-radius: 3px;
 }
 
 .steam-card {
   background: #16202d;
   border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 3px;
+  border-radius: 2px;
   transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
   cursor: pointer;
 }
 
 .steam-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(102, 192, 244, 0.45);
+  border-color: rgba(102, 192, 244, 0.5);
   background: #1f2f42;
+}
+
+.steam-tab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(0, 0, 0, 0.24);
+  height: 69px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.steam-tab-row:hover,
+.steam-tab-row.active {
+  background: #95bcd3;
+  color: #10161e;
+}
+
+.steam-tab-row.active .steam-row-sub,
+.steam-tab-row:hover .steam-row-sub {
+  color: #2c4356 !important;
+}
+
+.steam-tab-row.active .steam-row-price,
+.steam-tab-row:hover .steam-row-price {
+  color: #10161e !important;
 }
 
 .scroll-area {

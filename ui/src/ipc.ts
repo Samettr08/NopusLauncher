@@ -69,7 +69,7 @@ export const SYSTEM_CATALOG = [
     `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.id}/library_hero.jpg`,
     `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.id}/capsule_616x353.jpg`,
     `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.id}/header.jpg`,
-    `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.id}/page_bg_generated_v6b.jpg`,
+    `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.id}/library_600x900.jpg`,
   ],
 }))
 
@@ -193,21 +193,15 @@ async function mockFallback<T>(cmd: string, args: Record<string, unknown>): Prom
   }
   if (cmd === 'get_steam_profile') {
     return {
-      ok: true,
-      steam_id: '76561198854210942',
-      account_name: 'Guestiyy',
-      persona_name: 'Guestiyy',
-      member_since: '14 Eylül 2018',
+      ok: false,
+      steam_id: '',
+      account_name: '',
+      persona_name: '',
+      member_since: '',
       avatar_url: '',
-      level: 42,
-      friends: [
-        { name: 'Samettr08', status: 'Oyunda', in_game: 'Cyberpunk 2077' },
-        { name: 'Marcellus', status: 'Oyunda', in_game: 'ELDEN RING' },
-        { name: 'KaanX', status: 'Çevrimiçi', in_game: null },
-        { name: 'Emirhan', status: 'Çevrimiçi', in_game: null },
-        { name: 'Bora_TR', status: 'Çevrimdışı', in_game: null },
-      ],
+      level: 0,
+      friends: [],
     } as T
   }
-  return { ok: true, message: `NopusV3: ${cmd} tamamlandı.` } as T
+  return { ok: true, message: `Nopus: ${cmd} tamamlandı.` } as T
 }

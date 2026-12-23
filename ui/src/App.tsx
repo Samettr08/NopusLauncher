@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Bell,
   CheckCircle2,
   Cpu,
   Download,
@@ -210,6 +211,19 @@ export default function App() {
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [showFriendsDrawer, setShowFriendsDrawer] = useState(false)
+  const [showNotifs, setShowNotifs] = useState(false)
+  const [notifications, setNotifications] = useState<string[]>([])
+  const [storeDropdown, setStoreDropdown] = useState<'browse' | 'top' | 'cat' | null>(null)
+  const [storeListTab, setStoreListTab] = useState<'new' | 'top'>('new')
+  const [hoveredStoreRow, setHoveredStoreRow] = useState<StoreCapsule | null>(null)
+  const [wishlist, setWishlist] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('nopus_wishlist') || '[]')
+    } catch {
+      return []
+    }
+  })
+  const [libCoverSize, setLibCoverSize] = useState<'sm' | 'md' | 'lg'>('md')
   const [addSearch, setAddSearch] = useState('')
   const [addSearchResults, setAddSearchResults] = useState<StoreCapsule[]>([])
   const [dragActive, setDragActive] = useState(false)
@@ -224,7 +238,16 @@ export default function App() {
 
   const notify = (ok: boolean, text: string) => {
     setToast({ ok, text })
+    setNotifications((prev) => [text, ...prev].slice(0, 8))
     setTimeout(() => setToast(null), 4000)
+  }
+
+  const toggleWishlist = (appId: string) => {
+    setWishlist((prev) => {
+      const next = prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]
+      localStorage.setItem('nopus_wishlist', JSON.stringify(next))
+      return next
+    })
   }
 
   const refreshState = async (overridePath?: string) => {
@@ -486,7 +509,7 @@ export default function App() {
   const currentHero = featuredList[carouselIdx % Math.max(1, featuredList.length)]
   const heroShots = currentHero ? getHeroShots(currentHero) : []
   const storeGridItems = SYSTEM_CATALOG
-  const personaName = profile?.persona_name || 'Guestiyy'
+  const personaName = profile?.ok && profile.persona_name ? profile.persona_name : 'Steam Profili'
 
   return (
     <div className="steam-shell">
@@ -562,7 +585,7 @@ export default function App() {
             <MenuLink label="Yardım" onClick={() => setTab('settings')} />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}>
             {/* Fix Icon */}
             <button
               className="steam-btn"
@@ -574,6 +597,59 @@ export default function App() {
               <Wrench size={12} />
               <span>{busy === 'fix' ? '...' : 'Fix'}</span>
             </button>
+
+            {/* Notifications Bell */}
+            <button
+              onClick={() => setShowNotifs((v) => !v)}
+              style={{
+                padding: '3px 7px',
+                borderRadius: 2,
+                border: 'none',
+                background: notifications.length > 0 ? '#3c5722' : '#242b35',
+                color: notifications.length > 0 ? '#beee11' : '#9aa4ad',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: 11,
+              }}
+              title="Bildirimler"
+            >
+              <Bell size={12} />
+              {notifications.length > 0 && <span>{notifications.length}</span>}
+            </button>
+
+            {showNotifs && (
+              <div
+                className="steam-panel"
+                style={{
+                  position: 'absolute',
+                  top: 28,
+                  right: 80,
+                  width: 260,
+                  background: '#1b222c',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  padding: 10,
+                  zIndex: 950,
+                  boxShadow: '0 10px 26px rgba(0,0,0,0.6)',
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#fff', marginBottom: 8 }}>
+                  Bildirimler
+                </div>
+                {notifications.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: '#8f98a0' }}>Yeni bildirim yok.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {notifications.map((n, i) => (
+                      <div key={i} style={{ fontSize: 11.5, color: '#c6d4df', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: 4 }}>
+                        {n}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Steam Profile Pill (Account Name + Avatar) */}
             <button
@@ -735,16 +811,84 @@ export default function App() {
                   boxShadow: '0 2px 8px rgba(0,0,0,0.35)',
                 }}
               >
-                <div style={{ display: 'flex', gap: 20, fontSize: 12.5, fontWeight: 600, color: '#dcdedf' }}>
-                  <span style={{ cursor: 'pointer' }} onClick={() => setStoreQuery('')}>
-                    Göz at ▾
-                  </span>
-                  <span style={{ cursor: 'pointer' }} onClick={() => setStoreQuery('')}>
-                    En İyiler ▾
-                  </span>
-                  <span style={{ cursor: 'pointer' }} onClick={() => setStoreQuery('RYO')}>
-                    Kategoriler ▾
-                  </span>
+                <div style={{ display: 'flex', gap: 20, fontSize: 12.5, fontWeight: 600, color: '#dcdedf', position: 'relative' }}>
+                  <div style={{ position: 'relative' }}>
+                    <span
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setStoreDropdown((d) => (d === 'browse' ? null : 'browse'))}
+                    >
+                      Göz at ▾
+                    </span>
+                    {storeDropdown === 'browse' && (
+                      <div className="steam-panel" style={{ position: 'absolute', top: 28, left: 0, width: 190, background: '#213245', padding: 6, zIndex: 800, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {[
+                          { label: 'Mağaza Ana Sayfası', fn: () => setStoreQuery('') },
+                          { label: 'Sistemde Mevcut (18)', fn: () => { setStoreQuery(''); setStoreListTab('new') } },
+                          { label: 'İndirimdekiler', fn: () => setStoreQuery('$') },
+                          { label: 'Oyun Ekle (.lua)', fn: () => setShowAddModal(true) },
+                        ].map((it) => (
+                          <button
+                            key={it.label}
+                            className="steam-btn"
+                            style={{ justifyContent: 'flex-start', background: 'transparent', color: '#dcdedf', fontSize: 12 }}
+                            onClick={() => { it.fn(); setStoreDropdown(null) }}
+                          >
+                            {it.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ position: 'relative' }}>
+                    <span
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setStoreDropdown((d) => (d === 'top' ? null : 'top'))}
+                    >
+                      En İyiler ▾
+                    </span>
+                    {storeDropdown === 'top' && (
+                      <div className="steam-panel" style={{ position: 'absolute', top: 28, left: 0, width: 175, background: '#213245', padding: 6, zIndex: 800, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {[
+                          { label: 'Çok Satanlar', fn: () => { setStoreQuery(''); setStoreListTab('top') } },
+                          { label: 'Yeni ve Popüler', fn: () => { setStoreQuery(''); setStoreListTab('new') } },
+                        ].map((it) => (
+                          <button
+                            key={it.label}
+                            className="steam-btn"
+                            style={{ justifyContent: 'flex-start', background: 'transparent', color: '#dcdedf', fontSize: 12 }}
+                            onClick={() => { it.fn(); setStoreDropdown(null) }}
+                          >
+                            {it.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ position: 'relative' }}>
+                    <span
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setStoreDropdown((d) => (d === 'cat' ? null : 'cat'))}
+                    >
+                      Kategoriler ▾
+                    </span>
+                    {storeDropdown === 'cat' && (
+                      <div className="steam-panel" style={{ position: 'absolute', top: 28, left: 0, width: 165, background: '#213245', padding: 6, zIndex: 800, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {['Aksiyon', 'RYO', 'Açık Dünya', 'Hayatta Kalma', 'Simülasyon', 'Souls-like'].map((c) => (
+                          <button
+                            key={c}
+                            className="steam-btn"
+                            style={{ justifyContent: 'flex-start', background: 'transparent', color: '#dcdedf', fontSize: 12 }}
+                            onClick={() => { setStoreQuery(c); setStoreDropdown(null) }}
+                          >
+                            {c}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <span style={{ cursor: 'pointer' }} onClick={() => setShowAddModal(true)}>
                     Oyun Ekle
                   </span>
@@ -783,16 +927,21 @@ export default function App() {
                     </button>
                   </div>
                   <span
+                    onClick={() => {
+                      if (wishlist.length > 0) openStoreDetail(wishlist[0])
+                      else notify(true, 'İstek listeniz boş. Oyun detayından ekleyebilirsiniz.')
+                    }}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: 5,
                       fontSize: 12,
-                      color: '#8f98a0',
+                      color: wishlist.length > 0 ? '#beee11' : '#8f98a0',
+                      cursor: 'pointer',
                     }}
                   >
                     <Star size={13} />
-                    Kütüphane {combinedGames.length}
+                    İstek Listesi ({wishlist.length})
                   </span>
                 </div>
               </div>
@@ -1072,6 +1221,176 @@ export default function App() {
                       ))}
                     </div>
                   </section>
+
+                  {/* KATEGORİLERE GÖZ AT */}
+                  <section>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        letterSpacing: '0.07em',
+                        color: '#ffffff',
+                        marginBottom: 10,
+                      }}
+                    >
+                      KATEGORİLERE GÖZ AT
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+                      {[
+                        { label: 'AKSİYON', q: 'Aksiyon', grad: 'linear-gradient(135deg, rgba(169,28,28,0.82), rgba(27,40,56,0.9))', id: '2050650' },
+                        { label: 'RYO / RPG', q: 'RYO', grad: 'linear-gradient(135deg, rgba(29,78,216,0.82), rgba(27,40,56,0.9))', id: '1086940' },
+                        { label: 'AÇIK DÜNYA', q: 'Açık Dünya', grad: 'linear-gradient(135deg, rgba(13,148,136,0.82), rgba(27,40,56,0.9))', id: '1174180' },
+                        { label: 'HAYATTA KALMA', q: 'Hayatta Kalma', grad: 'linear-gradient(135deg, rgba(180,83,9,0.82), rgba(27,40,56,0.9))', id: '1623730' },
+                      ].map((cat) => (
+                        <div
+                          key={cat.label}
+                          onClick={() => setStoreQuery(cat.q)}
+                          style={{
+                            height: 104,
+                            borderRadius: 2,
+                            position: 'relative',
+                            overflow: 'hidden',
+                            cursor: 'pointer',
+                            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+                          }}
+                        >
+                          <img
+                            src={`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${cat.id}/header.jpg`}
+                            alt={cat.label}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              background: cat.grad,
+                              display: 'flex',
+                              alignItems: 'flex-end',
+                              justifyContent: 'center',
+                              paddingBottom: 12,
+                              fontSize: 13,
+                              fontWeight: 700,
+                              letterSpacing: '0.08em',
+                              color: '#fff',
+                              textShadow: '0 2px 6px rgba(0,0,0,0.7)',
+                            }}
+                          >
+                            {cat.label}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  {/* Sekmeli Liste + Sağ Önizleme */}
+                  <section>
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                      <button
+                        onClick={() => setStoreListTab('new')}
+                        style={{
+                          padding: '6px 14px',
+                          border: 'none',
+                          borderRadius: '3px 3px 0 0',
+                          cursor: 'pointer',
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          background: storeListTab === 'new' ? '#1a2a3a' : 'transparent',
+                          color: storeListTab === 'new' ? '#ffffff' : '#66c0f4',
+                        }}
+                      >
+                        Yeni ve Popüler
+                      </button>
+                      <button
+                        onClick={() => setStoreListTab('top')}
+                        style={{
+                          padding: '6px 14px',
+                          border: 'none',
+                          borderRadius: '3px 3px 0 0',
+                          cursor: 'pointer',
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          background: storeListTab === 'top' ? '#1a2a3a' : 'transparent',
+                          color: storeListTab === 'top' ? '#ffffff' : '#66c0f4',
+                        }}
+                      >
+                        Çok Satanlar
+                      </button>
+                    </div>
+
+                    {(() => {
+                      const rows = storeListTab === 'new' ? SYSTEM_CATALOG.slice(0, 10) : SYSTEM_CATALOG.slice(8, 18)
+                      const preview = hoveredStoreRow ?? rows[0]
+                      return (
+                        <div style={{ display: 'grid', gridTemplateColumns: '620px 1fr', gap: 12 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            {rows.map((item) => (
+                              <div
+                                key={item.id}
+                                className={`steam-tab-row ${preview?.id === item.id ? 'active' : ''}`}
+                                onMouseEnter={() => setHoveredStoreRow(item)}
+                                onClick={() => openStoreDetail(item.id)}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                                  <img
+                                    src={item.header_image}
+                                    alt={item.name}
+                                    style={{ width: 152, height: 69, objectFit: 'cover', flexShrink: 0 }}
+                                  />
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                      {item.name}
+                                    </div>
+                                    <div className="steam-row-sub" style={{ fontSize: 11, color: '#66c0f4', marginTop: 2 }}>
+                                      {item.genres.slice(0, 2).join(', ')}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div style={{ paddingRight: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <WindowsIcon size={12} />
+                                  <SteamPriceBadge
+                                    discount={item.discount_percent}
+                                    original={item.original_price}
+                                    price={item.price_text}
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {preview && (
+                            <div
+                              style={{
+                                background: '#95bcd3',
+                                color: '#10161e',
+                                padding: 14,
+                                borderRadius: 2,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 10,
+                                alignSelf: 'start',
+                              }}
+                            >
+                              <h3 style={{ fontSize: 17, fontWeight: 600 }}>{preview.name}</h3>
+                              {getHeroShots(preview).slice(0, 3).map((s, idx) => (
+                                <img
+                                  key={idx}
+                                  src={s}
+                                  alt=""
+                                  style={{ width: '100%', height: 115, objectFit: 'cover', borderRadius: 2 }}
+                                />
+                              ))}
+                              <button
+                                className="steam-btn steam-btn-blue"
+                                onClick={() => openStoreDetail(preview.id)}
+                              >
+                                Detayları Gör
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
+                  </section>
                 </>
               )}
             </div>
@@ -1344,15 +1663,44 @@ export default function App() {
                       <span style={{ fontSize: 14, fontWeight: 500, color: '#dcdedf' }}>
                         Tüm Oyunlar
                       </span>
-                      <span style={{ fontSize: 12, color: '#8f98a0' }}>
-                        {combinedGames.length} Oyun
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ fontSize: 12, color: '#8f98a0' }}>
+                          {combinedGames.length} Oyun
+                        </span>
+                        <div style={{ display: 'flex', gap: 3 }}>
+                          {(['sm', 'md', 'lg'] as const).map((sz) => (
+                            <button
+                              key={sz}
+                              onClick={() => setLibCoverSize(sz)}
+                              style={{
+                                width: 22,
+                                height: 22,
+                                borderRadius: 2,
+                                border: 'none',
+                                cursor: 'pointer',
+                                fontSize: 10,
+                                fontWeight: 700,
+                                background: libCoverSize === sz ? '#1a9fff' : '#2b3542',
+                                color: '#fff',
+                              }}
+                              title={`Kapak boyutu: ${sz.toUpperCase()}`}
+                            >
+                              {sz === 'sm' ? 'S' : sz === 'md' ? 'M' : 'L'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
 
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fill, minmax(128px, 1fr))',
+                        gridTemplateColumns:
+                          libCoverSize === 'sm'
+                            ? 'repeat(auto-fill, minmax(106px, 1fr))'
+                            : libCoverSize === 'md'
+                              ? 'repeat(auto-fill, minmax(132px, 1fr))'
+                              : 'repeat(auto-fill, minmax(168px, 1fr))',
                         gap: 12,
                       }}
                     >
@@ -1366,7 +1714,12 @@ export default function App() {
                           <img
                             src={`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${g.app_id}/library_600x900.jpg`}
                             alt={g.name}
-                            style={{ width: '100%', height: 192, objectFit: 'cover', display: 'block' }}
+                            style={{
+                              width: '100%',
+                              height: libCoverSize === 'sm' ? 158 : libCoverSize === 'md' ? 196 : 246,
+                              objectFit: 'cover',
+                              display: 'block',
+                            }}
                             onError={(e) => {
                               const img = e.currentTarget as HTMLImageElement
                               if (!img.dataset.fallback) {
@@ -1554,47 +1907,53 @@ export default function App() {
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <h1 style={{ fontSize: 24, fontWeight: 600, color: '#fff' }}>{personaName}</h1>
-                    <div style={{ fontSize: 13, color: '#66c0f4' }}>Çevrimiçi</div>
-                    <div style={{ fontSize: 12, color: '#8f98a0' }}>
-                      Hesap Açılış Tarihi:{' '}
-                      <strong style={{ color: '#dcdedf' }}>
-                        {profile?.member_since || '14 Eylül 2018'}
-                      </strong>
+                    <h1 style={{ fontSize: 24, fontWeight: 600, color: '#fff' }}>
+                      {profile?.ok ? personaName : 'Steam Hesabı Algılanmadı'}
+                    </h1>
+                    <div style={{ fontSize: 13, color: profile?.ok ? '#66c0f4' : '#8f98a0' }}>
+                      {profile?.ok ? 'Çevrimiçi' : 'Yerel Steam oturumu bekleniyor'}
                     </div>
-                    <div style={{ fontSize: 11.5, color: '#8f98a0' }}>
-                      SteamID: {profile?.steam_id || '76561198854210942'}
-                    </div>
+                    {profile?.ok ? (
+                      <>
+                        <div style={{ fontSize: 12, color: '#8f98a0' }}>
+                          Hesap Açılış Tarihi:{' '}
+                          <strong style={{ color: '#dcdedf' }}>
+                            {profile.member_since || 'Gizli / Bilinmiyor'}
+                          </strong>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#8f98a0' }}>
+                          SteamID: {profile.steam_id}
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ fontSize: 12, color: '#8f98a0', maxWidth: 460 }}>
+                        Windows üzerinde Steam kurulu ve giriş yapılmış olduğunda hesap adınız,
+                        açılış tarihiniz ve arkadaş listeniz otomatik olarak Steam&apos;den çekilir.
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: 11, color: '#8f98a0' }}>SEVİYE</div>
-                    <div
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: 99,
-                        border: '2px solid #c026d3',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: 16,
-                        fontWeight: 700,
-                        color: '#fff',
-                        marginTop: 4,
-                      }}
-                    >
-                      {profile?.level ?? 42}
-                    </div>
-                  </div>
                   <div style={{ textAlign: 'center' }}>
                     <div style={{ fontSize: 11, color: '#8f98a0' }}>OYUNLAR</div>
                     <div style={{ fontSize: 22, fontWeight: 700, color: '#66c0f4', marginTop: 4 }}>
                       {combinedGames.length}
                     </div>
                   </div>
+                  <button
+                    className="steam-btn steam-btn-blue"
+                    onClick={async () => {
+                      const p = await callNopus<SteamProfile>('get_steam_profile', {
+                        steam_path: steamPath,
+                      })
+                      setProfile(p)
+                      notify(p.ok, p.ok ? 'Steam profili güncellendi.' : 'Yerel Steam hesabı algılanamadı.')
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    <span>Steam&apos;i Tara</span>
+                  </button>
                 </div>
               </div>
 
@@ -1657,7 +2016,14 @@ export default function App() {
                     <span>Arkadaşlar ({profile?.friends?.length ?? 0})</span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {(profile?.friends ?? []).map((fr) => (
+                    {(profile?.friends?.length ?? 0) === 0 ? (
+                      <div style={{ fontSize: 12, color: '#8f98a0', lineHeight: 1.5 }}>
+                        {profile?.ok
+                          ? 'Arkadaş listesi gizli veya boş.'
+                          : 'Steam kurulu olmadığı veya oturum algılanamadığı için arkadaş listesi çekilemedi.'}
+                      </div>
+                    ) : (
+                      (profile?.friends ?? []).map((fr) => (
                       <div
                         key={fr.name}
                         style={{
@@ -1685,7 +2051,7 @@ export default function App() {
                         </div>
                         <MessageSquare size={14} color="#8f98a0" />
                       </div>
-                    ))}
+                    )))}
                   </div>
                 </div>
               </div>
@@ -1864,18 +2230,26 @@ export default function App() {
             />
           </div>
           <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {(profile?.friends ?? []).map((fr) => (
-              <div key={fr.name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <div>
-                  <div style={{ color: fr.in_game ? '#a4d007' : fr.status === 'Çevrimiçi' ? '#66c0f4' : '#8f98a0', fontWeight: 600 }}>
-                    {fr.name}
-                  </div>
-                  <div style={{ fontSize: 10.5, color: '#8f98a0' }}>
-                    {fr.in_game ? `Oyunda: ${fr.in_game}` : fr.status}
+            {(profile?.friends?.length ?? 0) === 0 ? (
+              <div style={{ fontSize: 12, color: '#8f98a0', lineHeight: 1.45 }}>
+                {profile?.ok
+                  ? 'Arkadaş listesi gizli veya boş.'
+                  : 'Steam kurulu olmadığı için arkadaş listesi çekilemedi.'}
+              </div>
+            ) : (
+              (profile?.friends ?? []).map((fr) => (
+                <div key={fr.name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                  <div>
+                    <div style={{ color: fr.in_game ? '#a4d007' : fr.status === 'Çevrimiçi' ? '#66c0f4' : '#8f98a0', fontWeight: 600 }}>
+                      {fr.name}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: '#8f98a0' }}>
+                      {fr.in_game ? `Oyunda: ${fr.in_game}` : fr.status}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}

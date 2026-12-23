@@ -978,8 +978,9 @@ pub fn get_steam_profile(steam_root: Option<&Path>) -> SteamProfile {
         }
     }
 
-    let mut member_since = "Bilinmiyor".to_string();
+    let mut member_since = String::new();
     let mut avatar_url = String::new();
+    let mut friends = Vec::new();
 
     if !steam_id.is_empty() {
         let url = format!("https://steamcommunity.com/profiles/{}/?xml=1", steam_id);
@@ -993,17 +994,57 @@ pub fn get_steam_profile(steam_root: Option<&Path>) -> SteamProfile {
                 }
             }
         }
+
+        let friends_url = format!("https://steamcommunity.com/profiles/{}/friends/?xml=1", steam_id);
+        if let Ok(r) = ureq::get(&friends_url).set("User-Agent", "NopusLauncher/3.0").call() {
+            if let Ok(xml) = r.into_string() {
+                for chunk in xml.split("<friend>").skip(1).take(12) {
+                    let fid = chunk.split("</friend>").next().unwrap_or("").trim();
+                    if fid.is_empty() {
+                        continue;
+                    }
+                    let mut fname = fid.to_string();
+                    let mut fstatus = "Çevrimdışı".to_string();
+                    let mut fin_game: Option<String> = None;
+
+                    let f_url = format!("https://steamcommunity.com/profiles/{}/?xml=1", fid);
+                    if let Ok(fr) = ureq::get(&f_url).set("User-Agent", "NopusLauncher/3.0").call() {
+                        if let Ok(fxml) = fr.into_string() {
+                            if let Some(nick) = extract_xml_tag(&fxml, "steamID") {
+                                fname = nick;
+                            }
+                            if let Some(st) = extract_xml_tag(&fxml, "onlineState") {
+                                fstatus = match st.as_str() {
+                                    "online" => "Çevrimiçi".to_string(),
+                                    "in-game" => "Oyunda".to_string(),
+                                    _ => "Çevrimdışı".to_string(),
+                                };
+                            }
+                            if let Some(gm) = extract_xml_tag(&fxml, "inGameInfo").and_then(|s| extract_xml_tag(&s, "gameName")) {
+                                fin_game = Some(gm);
+                            }
+                        }
+                    }
+
+                    friends.push(FriendEntry {
+                        name: fname,
+                        status: fstatus,
+                        in_game: fin_game,
+                    });
+                }
+            }
+        }
     }
 
     SteamProfile {
         ok: !steam_id.is_empty(),
-        steam_id: if steam_id.is_empty() { "Algılanmadı".into() } else { steam_id },
-        account_name: if account_name.is_empty() { "Guestiyy".into() } else { account_name },
-        persona_name: if persona_name.is_empty() { "Guestiyy".into() } else { persona_name },
+        steam_id,
+        account_name,
+        persona_name,
         member_since,
         avatar_url,
-        level: 42,
-        friends: Vec::new(),
+        level: 0,
+        friends,
     }
 }
 

@@ -83,7 +83,13 @@ fn main() {
         }
 
         // 1. Kill running processes
-        for proc in ["Nopus.exe", "steam.exe", "steamwebhelper.exe"] {
+        for proc in [
+            "Nopus.exe",
+            "steam.exe",
+            "steamwebhelper.exe",
+            "steamerrorreporter.exe",
+            "GameOverlayUI.exe",
+        ] {
             let _ = Command::new("taskkill")
                 .args(["/F", "/IM", proc, "/T"])
                 .creation_flags(CREATE_NO_WINDOW)
@@ -93,18 +99,25 @@ fn main() {
 
         let mut removed = Vec::new();
 
-        // 2. Clean Steam DLLs, TOML, and Lua files
+        // 2. Clean Steam DLLs, TOML, and Lua files (root and bin/)
         if let Some(steam_root) = detect_steam_path() {
-            for dll in [
-                "dwmapi.dll",
-                "xinput1_4.dll",
-                "OpenSteamTool.dll",
-                "opensteamtool.toml",
-                "nopus_infra.json",
-            ] {
-                let p = steam_root.join(dll);
-                if p.exists() && fs::remove_file(&p).is_ok() {
-                    removed.push(format!("Steam\\{}", dll));
+            for dir in [steam_root.clone(), steam_root.join("bin")] {
+                for dll in [
+                    "dwmapi.dll",
+                    "xinput1_4.dll",
+                    "OpenSteamTool.dll",
+                    "opensteamtool.toml",
+                    "dwmapi.exp",
+                    "dwmapi.lib",
+                    "xinput1_4.exp",
+                    "xinput1_4.lib",
+                    "lua_static.lib",
+                    "nopus_infra.json",
+                ] {
+                    let p = dir.join(dll);
+                    if p.exists() && fs::remove_file(&p).is_ok() {
+                        removed.push(p.to_string_lossy().to_string());
+                    }
                 }
             }
 

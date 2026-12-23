@@ -313,14 +313,17 @@ pub fn stop_steam() {
         use std::process::Command;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-        let _ = Command::new("taskkill")
-            .args(["/F", "/IM", "steam.exe", "/T"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        let _ = Command::new("taskkill")
-            .args(["/F", "/IM", "steamwebhelper.exe"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+        for proc_name in [
+            "steam.exe",
+            "steamwebhelper.exe",
+            "steamerrorreporter.exe",
+            "GameOverlayUI.exe",
+        ] {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/IM", proc_name, "/T"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
         std::thread::sleep(std::time::Duration::from_millis(1200));
     }
 }
@@ -345,10 +348,27 @@ pub fn restart_steam(steam_root: Option<&Path>) -> ActionResult {
             };
         }
 
+        if let Err(e) = crate::opensteamtool::clean_legacy_steam_dlls(&steam_dir) {
+            return ActionResult {
+                ok: false,
+                message: e,
+            };
+        }
+
+        if !steam_dir.join("steamui.dll").exists() {
+            return ActionResult {
+                ok: false,
+                message: format!(
+                    "Steam klasöründe steamui.dll eksik: {}. Steam kurulumunu onarın.",
+                    steam_dir.display()
+                ),
+            };
+        }
+
         match Command::new(&steam_exe).current_dir(&steam_dir).spawn() {
             Ok(_) => ActionResult {
                 ok: true,
-                message: "Steam yeniden başlatıldı.".into(),
+                message: "Steam temizlenip yeniden başlatıldı.".into(),
             },
             Err(e) => ActionResult {
                 ok: false,

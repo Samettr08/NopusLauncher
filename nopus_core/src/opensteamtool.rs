@@ -51,6 +51,49 @@ pub struct CustomDepotInput {
     pub key: Option<String>,
 }
 
+const LEGACY_DLL_FILES: [&str; 9] = [
+    "dwmapi.dll",
+    "xinput1_4.dll",
+    "OpenSteamTool.dll",
+    "opensteamtool.toml",
+    "dwmapi.exp",
+    "dwmapi.lib",
+    "xinput1_4.exp",
+    "xinput1_4.lib",
+    "lua_static.lib",
+];
+
+pub fn clean_legacy_steam_dlls(steam_root: &Path) -> Result<Vec<String>, String> {
+    let mut removed = Vec::new();
+    for dir in [steam_root.to_path_buf(), steam_root.join("bin")] {
+        for fname in LEGACY_DLL_FILES {
+            let p = dir.join(fname);
+            if p.exists() {
+                if let Err(e) = fs::remove_file(&p) {
+                    return Err(format!(
+                        "Eski {} silinemedi (Steam'i kapatıp yönetici olarak tekrar deneyin): {}",
+                        p.display(),
+                        e
+                    ));
+                }
+                removed.push(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    Ok(removed)
+}
+
+fn has_legacy_hijack_dll(steam_root: &Path) -> bool {
+    for dir in [steam_root.to_path_buf(), steam_root.join("bin")] {
+        for fname in ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll"] {
+            if dir.join(fname).exists() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
     let Some(root) = steam_root else {
         return InfraStatus {
@@ -68,32 +111,33 @@ pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
     let nopus_marker = root.join("nopus_infra.json").exists();
     let lua_dir_present = root.join("config").join("lua").exists();
     let config_vdf = root.join("config").join("config.vdf").exists();
+    let legacy_dirty = has_legacy_hijack_dll(root);
 
     InfraStatus {
         steam_found: true,
         steam_path: root.to_string_lossy().to_string(),
-        dwmapi_present: true,
-        xinput_present: true,
+        dwmapi_present: !legacy_dirty,
+        xinput_present: !legacy_dirty,
         core_dll_present: nopus_marker || config_vdf,
         toml_present: nopus_marker,
         lua_dir_present,
-        ready: lua_dir_present && (nopus_marker || config_vdf),
+        ready: !legacy_dirty && lua_dir_present && (nopus_marker || config_vdf),
     }
 }
 
 pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
-    // Remove any legacy/crashy hijack DLLs that cause 'Failed to load steamui.dll'
-    for dll in ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll", "opensteamtool.toml"] {
-        let p = steam_root.join(dll);
-        if p.exists() {
-            if let Err(e) = fs::remove_file(&p) {
-                return ActionResult {
-                    ok: false,
-                    message: format!("Eski {} temizlenemedi (Steam'i kapatıp yönetici olarak deneyin): {}", dll, e),
-                };
-            }
+    // Stop Steam first so dwmapi.dll / OpenSteamTool.dll are not locked
+    crate::steam::stop_steam();
+
+    let removed = match clean_legacy_steam_dlls(steam_root) {
+        Ok(r) => r,
+        Err(e) => {
+            return ActionResult {
+                ok: false,
+                message: e,
+            };
         }
-    }
+    };
 
     let lua_dir = steam_root.join("config").join("lua");
     if let Err(e) = fs::create_dir_all(&lua_dir) {
@@ -115,13 +159,30 @@ pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
     let marker = steam_root.join("nopus_infra.json");
     let _ = fs::write(
         &marker,
-        r#"{"engine":"NopusNative","version":"3.1.0"}"#,
+        r#"{"engine":"NopusNative","version":"3.2.0"}"#,
     );
+
+    if !steam_root.join("steamui.dll").exists() {
+        return ActionResult {
+            ok: false,
+            message: format!(
+                "Eski DLL'ler temizlendi ancak {} içinde steamui.dll bulunamadı. Steam kurulumunu doğrulayın.",
+                steam_root.display()
+            ),
+        };
+    }
+
+    let cleaned_note = if removed.is_empty() {
+        "temiz".to_string()
+    } else {
+        format!("{} eski dosya silindi", removed.len())
+    };
 
     ActionResult {
         ok: true,
         message: format!(
-            "Nopus yerel altyapısı kuruldu ve uyumsuz Steam DLL'leri temizlendi -> {}",
+            "Nopus yerel altyapısı kuruldu ({}) -> {}",
+            cleaned_note,
             steam_root.display()
         ),
     }

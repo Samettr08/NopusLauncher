@@ -102,16 +102,22 @@ fn is_pe_x64(path: &Path) -> Option<bool> {
 
 pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
     let steamui = steam_root.join("steamui.dll");
-    if is_pe_x64(&steamui) == Some(false) {
+    let steamexe = steam_root.join("steam.exe");
+    if is_pe_x64(&steamui) == Some(false) || is_pe_x64(&steamexe) == Some(false) {
         for dll in ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll"] {
             let p = steam_root.join(dll);
-            if is_pe_x64(&p) == Some(true) {
-                let _ = fs::remove_file(&p);
+            if p.exists() {
+                if let Err(e) = fs::remove_file(&p) {
+                    return ActionResult {
+                        ok: false,
+                        message: format!("Uyumsuz {} silinemedi (Yönetici izni gerekir): {}", dll, e),
+                    };
+                }
             }
         }
         return ActionResult {
             ok: false,
-            message: "Steam istemciniz 32-bit (x86) olduğu için 64-bit altyapı DLL'leri 'Failed to load steamui.dll' hatasına yol açar. Uyumsuz DLL'ler temizlendi. Steam Ayarlar > Arayüz üzerinden Steam 64-bit / Beta istemcisine geçin."
+            message: "Steam istemciniz 32-bit (x86) olduğu için 64-bit altyapı DLL'leri 'Failed to load steamui.dll' hatasına yol açar. Uyumsuz DLL'ler temizlendi. Steam Ayarlar > Arayüz üzerinden 64-bit / Steam Beta istemcisine geçin."
                 .into(),
         };
     }

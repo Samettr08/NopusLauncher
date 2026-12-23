@@ -279,6 +279,18 @@ pub extern "C" fn nopus_fix_all(custom_steam_path: *const c_char) -> *mut c_char
 }
 
 #[no_mangle]
+pub extern "C" fn nopus_get_steam_profile(custom_steam_path: *const c_char) -> *mut c_char {
+    let custom = cstr_to_string(custom_steam_path);
+    let root = steam::detect_steam_path(if custom.is_empty() {
+        None
+    } else {
+        Some(custom.as_str())
+    });
+    let res = steam::get_steam_profile(root.as_deref());
+    to_c_json(&res)
+}
+
+#[no_mangle]
 pub extern "C" fn nopus_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe {

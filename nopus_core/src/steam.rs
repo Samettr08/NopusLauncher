@@ -915,3 +915,112 @@ pub fn search_steam_store(query: &str) -> Vec<StoreCapsule> {
     }
     out
 }
+
+#[derive(Serialize)]
+pub struct FriendEntry {
+    pub name: String,
+    pub status: String,
+    pub in_game: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct SteamProfile {
+    pub ok: bool,
+    pub steam_id: String,
+    pub account_name: String,
+    pub persona_name: String,
+    pub member_since: String,
+    pub avatar_url: String,
+    pub level: u32,
+    pub friends: Vec<FriendEntry>,
+}
+
+pub fn get_steam_profile(steam_root: Option<&Path>) -> SteamProfile {
+    let mut steam_id = String::new();
+    let mut account_name = String::new();
+    let mut persona_name = String::new();
+
+    if let Some(root) = steam_root {
+        let vdf = root.join("config").join("loginusers.vdf");
+        if let Ok(content) = fs::read_to_string(&vdf) {
+            let mut current_id = String::new();
+            let mut cur_acc = String::new();
+            let mut cur_persona = String::new();
+            let mut most_recent = false;
+
+            for line in content.lines() {
+                let t = line.trim();
+                if t.starts_with('"') && t.ends_with('"') && !t.contains('\t') && t.len() > 15 {
+                    let inner = t.trim_matches('"');
+                    if inner.chars().all(|c| c.is_ascii_digit()) && inner.starts_with("7656") {
+                        current_id = inner.to_string();
+                        cur_acc.clear();
+                        cur_persona.clear();
+                        most_recent = false;
+                    }
+                } else if t.starts_with("\"AccountName\"") {
+                    cur_acc = extract_vdf_value(t).unwrap_or_default();
+                } else if t.starts_with("\"PersonaName\"") {
+                    cur_persona = extract_vdf_value(t).unwrap_or_default();
+                } else if t.starts_with("\"MostRecent\"") && extract_vdf_value(t).as_deref() == Some("1") {
+                    most_recent = true;
+                } else if t == "}" && !current_id.is_empty() {
+                    if most_recent || steam_id.is_empty() {
+                        steam_id = current_id.clone();
+                        account_name = cur_acc.clone();
+                        persona_name = cur_persona.clone();
+                    }
+                    if most_recent {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut member_since = "Bilinmiyor".to_string();
+    let mut avatar_url = String::new();
+
+    if !steam_id.is_empty() {
+        let url = format!("https://steamcommunity.com/profiles/{}/?xml=1", steam_id);
+        if let Ok(r) = ureq::get(&url).set("User-Agent", "NopusLauncher/3.0").call() {
+            if let Ok(xml) = r.into_string() {
+                if let Some(ms) = extract_xml_tag(&xml, "memberSince") {
+                    member_since = ms;
+                }
+                if let Some(av) = extract_xml_tag(&xml, "avatarFull") {
+                    avatar_url = av;
+                }
+            }
+        }
+    }
+
+    SteamProfile {
+        ok: !steam_id.is_empty(),
+        steam_id: if steam_id.is_empty() { "Algılanmadı".into() } else { steam_id },
+        account_name: if account_name.is_empty() { "Guestiyy".into() } else { account_name },
+        persona_name: if persona_name.is_empty() { "Guestiyy".into() } else { persona_name },
+        member_since,
+        avatar_url,
+        level: 42,
+        friends: Vec::new(),
+    }
+}
+
+fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)? + start;
+    let raw = xml[start..end].trim();
+    let cleaned = raw
+        .trim_start_matches("<![CDATA[")
+        .trim_end_matches("]]>")
+        .trim()
+        .to_string();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}

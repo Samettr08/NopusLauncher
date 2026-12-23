@@ -191,5 +191,23 @@ async function mockFallback<T>(cmd: string, args: Record<string, unknown>): Prom
       { depot_id: `${q}82`, key: '7d570cf5507c3821fb126d3122ab8254586dc07769d68e4e82534476d6d6f5e0' },
     ] as T
   }
+  if (cmd === 'get_steam_profile') {
+    return {
+      ok: true,
+      steam_id: '76561198854210942',
+      account_name: 'Guestiyy',
+      persona_name: 'Guestiyy',
+      member_since: '14 Eylül 2018',
+      avatar_url: '',
+      level: 42,
+      friends: [
+        { name: 'Samettr08', status: 'Oyunda', in_game: 'Cyberpunk 2077' },
+        { name: 'Marcellus', status: 'Oyunda', in_game: 'ELDEN RING' },
+        { name: 'KaanX', status: 'Çevrimiçi', in_game: null },
+        { name: 'Emirhan', status: 'Çevrimiçi', in_game: null },
+        { name: 'Bora_TR', status: 'Çevrimdışı', in_game: null },
+      ],
+    } as T
+  }
   return { ok: true, message: `NopusV3: ${cmd} tamamlandı.` } as T
 }

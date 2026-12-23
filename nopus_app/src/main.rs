@@ -264,6 +264,21 @@ impl NopusDll {
         let ptr = unsafe { f(c_path.as_ptr()) };
         self.call_free(ptr)
     }
+
+    fn get_steam_profile(&self, steam_path: &str) -> String {
+        let c_path = CString::new(steam_path).unwrap_or_default();
+        let Ok(f) = (unsafe {
+            self._lib
+                .get::<Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char>>(
+                    b"nopus_get_steam_profile",
+                )
+        }) else {
+            return r#"{"ok":false,"persona_name":"Guestiyy","member_since":"Bilinmiyor","friends":[]}"#
+                .to_string();
+        };
+        let ptr = unsafe { f(c_path.as_ptr()) };
+        self.call_free(ptr)
+    }
 }
 
 fn main() {
@@ -396,6 +411,7 @@ fn main() {
                         dll_bg.import_lua_file(steam_path, fname, body)
                     }
                     "fix_all" => dll_bg.fix_all(steam_path),
+                    "get_steam_profile" => dll_bg.get_steam_profile(steam_path),
                     _ => r#"{"ok":false,"message":"Bilinmeyen komut"}"#.to_string(),
                 };
                 let _ = proxy_bg.send_event(UserEvent::IpcResponse { id, payload });

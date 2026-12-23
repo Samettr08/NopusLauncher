@@ -76,6 +76,8 @@ pub struct StoreCapsule {
     pub name: String,
     pub header_image: String,
     pub large_capsule_image: String,
+    pub screenshots: Vec<String>,
+    pub genres: Vec<String>,
     pub price_text: String,
     pub discount_percent: u64,
     pub in_depotkeys: bool,
@@ -754,11 +756,20 @@ fn parse_capsules(arr: Option<&Vec<serde_json::Value>>, max_items: usize) -> Vec
         let in_depotkeys = depotkeys::get_key(&id).is_some()
             || depotkeys::get_key(&(id_num + 1).to_string()).is_some();
 
+        let screenshots = vec![
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/capsule_616x353.jpg", id),
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_hero.jpg", id),
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg", id),
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/page_bg_generated_v6b.jpg", id),
+        ];
+
         out.push(StoreCapsule {
             id,
             name,
             header_image,
             large_capsule_image,
+            screenshots,
+            genres: Vec::new(),
             price_text,
             discount_percent,
             in_depotkeys,
@@ -883,11 +894,20 @@ pub fn search_steam_store(query: &str) -> Vec<StoreCapsule> {
         let in_depotkeys = depotkeys::get_key(&id).is_some()
             || depotkeys::get_key(&(id_num + 1).to_string()).is_some();
 
+        let screenshots = vec![
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/capsule_616x353.jpg", id),
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_hero.jpg", id),
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg", id),
+            format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/page_bg_generated_v6b.jpg", id),
+        ];
+
         out.push(StoreCapsule {
             id,
             name,
             header_image,
             large_capsule_image: tiny,
+            screenshots,
+            genres: Vec::new(),
             price_text,
             discount_percent,
             in_depotkeys,

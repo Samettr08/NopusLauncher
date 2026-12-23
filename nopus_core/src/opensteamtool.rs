@@ -344,3 +344,40 @@ pub fn toggle_dlc_in_lua(
     }
 }
 
+pub fn import_lua_file(steam_root: &Path, file_name: &str, content: &str) -> ActionResult {
+    let clean_name = Path::new(file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("imported.lua");
+    let final_name = if clean_name.ends_with(".lua") {
+        clean_name.to_string()
+    } else {
+        format!("{}.lua", clean_name)
+    };
+    if content.trim().is_empty() {
+        return ActionResult {
+            ok: false,
+            message: "Boş .lua dosyası içe aktarılamaz.".into(),
+        };
+    }
+
+    let lua_dir = steam_root.join("config").join("lua");
+    if let Err(e) = fs::create_dir_all(&lua_dir) {
+        return ActionResult {
+            ok: false,
+            message: format!("Klasör oluşturulamadı: {}", e),
+        };
+    }
+    let target = lua_dir.join(&final_name);
+    match fs::write(&target, content.as_bytes()) {
+        Ok(_) => ActionResult {
+            ok: true,
+            message: format!("{} kütüphaneye eklendi.", final_name),
+        },
+        Err(e) => ActionResult {
+            ok: false,
+            message: format!("Dosya yazılamadı: {}", e),
+        },
+    }
+}
+

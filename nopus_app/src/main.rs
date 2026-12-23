@@ -223,6 +223,47 @@ impl NopusDll {
         let ptr = unsafe { f(c_uri.as_ptr()) };
         self.call_free(ptr)
     }
+
+    fn search_store(&self, query: &str) -> String {
+        let c_q = CString::new(query).unwrap_or_default();
+        let Ok(f) = (unsafe {
+            self._lib
+                .get::<Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char>>(
+                    b"nopus_search_store",
+                )
+        }) else {
+            return "[]".to_string();
+        };
+        let ptr = unsafe { f(c_q.as_ptr()) };
+        self.call_free(ptr)
+    }
+
+    fn import_lua_file(&self, steam_path: &str, file_name: &str, content: &str) -> String {
+        let c_path = CString::new(steam_path).unwrap_or_default();
+        let c_name = CString::new(file_name).unwrap_or_default();
+        let c_body = CString::new(content).unwrap_or_default();
+        let Ok(f) = (unsafe {
+            self._lib.get::<Symbol<
+                unsafe extern "C" fn(*const c_char, *const c_char, *const c_char) -> *mut c_char,
+            >>(b"nopus_import_lua_file")
+        }) else {
+            return r#"{"ok":false,"message":"nopus_import_lua_file bulunamadı"}"#.to_string();
+        };
+        let ptr = unsafe { f(c_path.as_ptr(), c_name.as_ptr(), c_body.as_ptr()) };
+        self.call_free(ptr)
+    }
+
+    fn fix_all(&self, steam_path: &str) -> String {
+        let c_path = CString::new(steam_path).unwrap_or_default();
+        let Ok(f) = (unsafe {
+            self._lib
+                .get::<Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char>>(b"nopus_fix_all")
+        }) else {
+            return r#"{"ok":false,"message":"nopus_fix_all bulunamadı"}"#.to_string();
+        };
+        let ptr = unsafe { f(c_path.as_ptr()) };
+        self.call_free(ptr)
+    }
 }
 
 fn main() {
@@ -345,6 +386,16 @@ fn main() {
                         let uri = args["uri"].as_str().unwrap_or("");
                         dll_bg.launch_steam_uri(uri)
                     }
+                    "search_store" => {
+                        let q = args["query"].as_str().unwrap_or("");
+                        dll_bg.search_store(q)
+                    }
+                    "import_lua" => {
+                        let fname = args["file_name"].as_str().unwrap_or("game.lua");
+                        let body = args["content"].as_str().unwrap_or("");
+                        dll_bg.import_lua_file(steam_path, fname, body)
+                    }
+                    "fix_all" => dll_bg.fix_all(steam_path),
                     _ => r#"{"ok":false,"message":"Bilinmeyen komut"}"#.to_string(),
                 };
                 let _ = proxy_bg.send_event(UserEvent::IpcResponse { id, payload });

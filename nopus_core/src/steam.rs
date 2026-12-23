@@ -20,11 +20,14 @@ pub struct LuaGameEntry {
     pub depot_count: usize,
     pub active_depots: Vec<String>,
     pub installed_on_system: bool,
+    pub in_depotkeys: bool,
 }
 
 #[derive(Serialize)]
 pub struct DlcInfo {
     pub app_id: String,
+    pub name: String,
+    pub header_image: String,
     pub has_key: bool,
     pub enabled_in_lua: bool,
 }
@@ -282,9 +285,16 @@ pub fn scan_lua_games(steam_root: &Path, installed_ids: &HashSet<String>) -> Vec
             continue;
         }
         let active_depots = parse_lua_active_depots(&path);
+        let in_depotkeys = !active_depots.is_empty()
+            || depotkeys::get_key(&stem).is_some()
+            || stem
+                .parse::<u64>()
+                .ok()
+                .is_some_and(|n| depotkeys::get_key(&(n + 1).to_string()).is_some());
 
         out.push(LuaGameEntry {
             installed_on_system: installed_ids.contains(&stem),
+            in_depotkeys,
             app_id: stem,
             file_name,
             depot_count: active_depots.len(),
@@ -598,22 +608,37 @@ pub fn lookup_steam_app(app_id: &str, steam_root: Option<&Path>) -> SteamAppLook
                     ),
                 };
 
-                let mut dlc_ids = Vec::new();
+                let mut dlc_raw_ids = Vec::new();
                 if let Some(arr) = data["dlc"].as_array() {
-                    for d in arr {
+                    for d in arr.iter().take(24) {
                         if let Some(did) = d.as_u64() {
-                            let d_str = did.to_string();
-                            let has_key = depotkeys::get_key(&d_str).is_some()
-                                || depotkeys::get_key(&(did + 1).to_string()).is_some();
-                            let enabled_in_lua = active_lua_ids.contains(&d_str)
-                                || active_lua_ids.contains(&(did + 1).to_string());
-                            dlc_ids.push(DlcInfo {
-                                app_id: d_str,
-                                has_key,
-                                enabled_in_lua,
-                            });
+                            dlc_raw_ids.push(did);
                         }
                     }
+                }
+
+                let dlc_names = fetch_dlc_names(&dlc_raw_ids);
+                let mut dlc_ids = Vec::new();
+                for did in dlc_raw_ids {
+                    let d_str = did.to_string();
+                    let has_key = depotkeys::get_key(&d_str).is_some()
+                        || depotkeys::get_key(&(did + 1).to_string()).is_some();
+                    let enabled_in_lua = active_lua_ids.contains(&d_str)
+                        || active_lua_ids.contains(&(did + 1).to_string());
+                    let dlc_name = dlc_names
+                        .get(&d_str)
+                        .cloned()
+                        .unwrap_or_else(|| format!("DLC #{}", d_str));
+                    dlc_ids.push(DlcInfo {
+                        app_id: d_str.clone(),
+                        name: dlc_name,
+                        header_image: format!(
+                            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
+                            d_str
+                        ),
+                        has_key,
+                        enabled_in_lua,
+                    });
                 }
 
                 SteamAppLookup {
@@ -746,16 +771,16 @@ fn parse_capsules(arr: Option<&Vec<serde_json::Value>>, max_items: usize) -> Vec
 }
 
 pub fn get_store_featured() -> StoreFeaturedPayload {
-    let resp = ureq::get("https://store.steampowered.com/api/featuredcategories/?cc=us&l=turkish")
-        .set("User-Agent", "NopusLauncher/0.3")
+    let resp = ureq::get("https://store.steampowered.com/api/featuredcategories/?cc=tr&l=turkish")
+        .set("User-Agent", "NopusLauncher/2.0")
         .call();
 
     match resp {
         Ok(r) => match r.into_json::<serde_json::Value>() {
             Ok(json) => {
-                let featured = parse_capsules(json["specials"]["items"].as_array(), 8);
-                let new_releases = parse_capsules(json["new_releases"]["items"].as_array(), 10);
-                let top_sellers = parse_capsules(json["top_sellers"]["items"].as_array(), 10);
+                let featured = parse_capsules(json["specials"]["items"].as_array(), 10);
+                let new_releases = parse_capsules(json["new_releases"]["items"].as_array(), 12);
+                let top_sellers = parse_capsules(json["top_sellers"]["items"].as_array(), 12);
 
                 StoreFeaturedPayload {
                     ok: true,
@@ -781,4 +806,92 @@ pub fn get_store_featured() -> StoreFeaturedPayload {
             message: format!("Steam Mağaza erişim hatası: {}", e),
         },
     }
+}
+
+fn fetch_dlc_names(ids: &[u64]) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    if ids.is_empty() {
+        return map;
+    }
+    let joined: Vec<String> = ids.iter().take(20).map(|id| id.to_string()).collect();
+    let url = format!(
+        "https://store.steampowered.com/api/appdetails?appids={}&filters=basic",
+        joined.join(",")
+    );
+    if let Ok(r) = ureq::get(&url).set("User-Agent", "NopusLauncher/2.0").call() {
+        if let Ok(json) = r.into_json::<serde_json::Value>() {
+            for id_str in joined {
+                if let Some(name) = json[&id_str]["data"]["name"].as_str() {
+                    map.insert(id_str, name.to_string());
+                }
+            }
+        }
+    }
+    map
+}
+
+pub fn search_steam_store(query: &str) -> Vec<StoreCapsule> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let encoded: String = q
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            b' ' => "+".to_string(),
+            _ => format!("%{:02X}", b),
+        })
+        .collect();
+
+    let url = format!(
+        "https://store.steampowered.com/api/storesearch/?term={}&l=turkish&cc=tr",
+        encoded
+    );
+    let Ok(r) = ureq::get(&url).set("User-Agent", "NopusLauncher/2.0").call() else {
+        return Vec::new();
+    };
+    let Ok(json) = r.into_json::<serde_json::Value>() else {
+        return Vec::new();
+    };
+    let Some(items) = json["items"].as_array() else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for item in items.iter().take(24) {
+        let Some(id_num) = item["id"].as_u64() else {
+            continue;
+        };
+        let id = id_num.to_string();
+        let name = item["name"].as_str().unwrap_or("").to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let header_image = format!(
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
+            id
+        );
+        let tiny = item["tiny_image"].as_str().unwrap_or(&header_image).to_string();
+        let final_cents = item["price"]["final"].as_u64().unwrap_or(0);
+        let discount_percent = item["price"]["discount_percent"].as_u64().unwrap_or(0);
+        let price_text = if final_cents == 0 {
+            "Ücretsiz".to_string()
+        } else {
+            format!("${:.2}", final_cents as f64 / 100.0)
+        };
+        let in_depotkeys = depotkeys::get_key(&id).is_some()
+            || depotkeys::get_key(&(id_num + 1).to_string()).is_some();
+
+        out.push(StoreCapsule {
+            id,
+            name,
+            header_image,
+            large_capsule_image: tiny,
+            price_text,
+            discount_percent,
+            in_depotkeys,
+        });
+    }
+    out
 }

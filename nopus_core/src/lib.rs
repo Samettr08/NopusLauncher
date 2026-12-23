@@ -221,6 +221,64 @@ pub extern "C" fn nopus_launch_steam_uri(uri: *const c_char) -> *mut c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn nopus_search_store(query: *const c_char) -> *mut c_char {
+    let q = cstr_to_string(query);
+    let res = steam::search_steam_store(&q);
+    to_c_json(&res)
+}
+
+#[no_mangle]
+pub extern "C" fn nopus_import_lua_file(
+    custom_steam_path: *const c_char,
+    file_name: *const c_char,
+    content: *const c_char,
+) -> *mut c_char {
+    let custom = cstr_to_string(custom_steam_path);
+    let fname = cstr_to_string(file_name);
+    let body = cstr_to_string(content);
+    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+        None
+    } else {
+        Some(custom.as_str())
+    }) else {
+        return to_c_json(&steam::ActionResult {
+            ok: false,
+            message: "Steam kurulum klasörü bulunamadı.".into(),
+        });
+    };
+    let res = opensteamtool::import_lua_file(&root, &fname, &body);
+    to_c_json(&res)
+}
+
+#[no_mangle]
+pub extern "C" fn nopus_fix_all(custom_steam_path: *const c_char) -> *mut c_char {
+    let custom = cstr_to_string(custom_steam_path);
+    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+        None
+    } else {
+        Some(custom.as_str())
+    }) else {
+        return to_c_json(&steam::ActionResult {
+            ok: false,
+            message: "Steam kurulum klasörü bulunamadı.".into(),
+        });
+    };
+    let install_res = opensteamtool::install_opensteamtool(&root);
+    if !install_res.ok {
+        return to_c_json(&install_res);
+    }
+    let restart_res = steam::restart_steam(Some(&root));
+    to_c_json(&steam::ActionResult {
+        ok: restart_res.ok,
+        message: if restart_res.ok {
+            "Altyapı onarıldı ve Steam yeniden başlatıldı.".into()
+        } else {
+            format!("Altyapı kuruldu. {}", restart_res.message)
+        },
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn nopus_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe {

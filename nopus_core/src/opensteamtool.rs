@@ -94,6 +94,29 @@ fn has_legacy_hijack_dll(steam_root: &Path) -> bool {
     false
 }
 
+fn is_pe_64bit(path: &Path) -> Option<bool> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
+        return None;
+    }
+    let pe_off = u32::from_le_bytes(bytes[0x3C..0x40].try_into().ok()?) as usize;
+    if bytes.len() < pe_off + 6 || &bytes[pe_off..pe_off + 4] != b"PE\0\0" {
+        return None;
+    }
+    let machine = u16::from_le_bytes(bytes[pe_off + 4..pe_off + 6].try_into().ok()?);
+    match machine {
+        0x8664 => Some(true),  // IMAGE_FILE_MACHINE_AMD64
+        0x014c => Some(false), // IMAGE_FILE_MACHINE_I386
+        _ => None,
+    }
+}
+
+pub fn is_steam_64bit(steam_root: &Path) -> bool {
+    let exe_64 = is_pe_64bit(&steam_root.join("steam.exe")).unwrap_or(false);
+    let ui_64 = is_pe_64bit(&steam_root.join("steamui.dll")).unwrap_or(false);
+    exe_64 && ui_64
+}
+
 pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
     let Some(root) = steam_root else {
         return InfraStatus {
@@ -113,6 +136,23 @@ pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
     let config_vdf = root.join("config").join("config.vdf").exists();
     let legacy_dirty = has_legacy_hijack_dll(root);
 
+    if is_steam_64bit(root) {
+        let dwmapi_present = root.join("dwmapi.dll").exists();
+        let xinput_present = root.join("xinput1_4.dll").exists();
+        let core_dll_present = root.join("OpenSteamTool.dll").exists();
+        let toml_present = root.join("opensteamtool.toml").exists();
+        return InfraStatus {
+            steam_found: true,
+            steam_path: root.to_string_lossy().to_string(),
+            dwmapi_present,
+            xinput_present,
+            core_dll_present,
+            toml_present,
+            lua_dir_present,
+            ready: dwmapi_present && core_dll_present && toml_present && lua_dir_present,
+        };
+    }
+
     InfraStatus {
         steam_found: true,
         steam_path: root.to_string_lossy().to_string(),
@@ -126,18 +166,8 @@ pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
 }
 
 pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
-    // Stop Steam first so dwmapi.dll / OpenSteamTool.dll are not locked
+    // Stop Steam first so DLLs are not locked
     crate::steam::stop_steam();
-
-    let removed = match clean_legacy_steam_dlls(steam_root) {
-        Ok(r) => r,
-        Err(e) => {
-            return ActionResult {
-                ok: false,
-                message: e,
-            };
-        }
-    };
 
     let lua_dir = steam_root.join("config").join("lua");
     if let Err(e) = fs::create_dir_all(&lua_dir) {
@@ -156,34 +186,109 @@ pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
         let _ = fs::copy(&vdf_path, &vdf_bak);
     }
 
-    let marker = steam_root.join("nopus_infra.json");
-    let _ = fs::write(
-        &marker,
-        r#"{"engine":"NopusNative","version":"3.2.0"}"#,
-    );
-
     if !steam_root.join("steamui.dll").exists() {
+        let _ = clean_legacy_steam_dlls(steam_root);
         return ActionResult {
             ok: false,
             message: format!(
-                "Eski DLL'ler temizlendi ancak {} içinde steamui.dll bulunamadı. Steam kurulumunu doğrulayın.",
+                "{} içinde steamui.dll bulunamadı. Steam kurulumunu doğrulayın.",
                 steam_root.display()
             ),
         };
     }
 
+    // Check if Steam client is 64-bit; OpenSteamTool 1.4.8 is x64-only
+    if is_steam_64bit(steam_root) {
+        let resp = match ureq::get(OPENSTEAMTOOL_RELEASE_URL).call() {
+            Ok(r) => r,
+            Err(e) => {
+                return ActionResult {
+                    ok: false,
+                    message: format!("OpenSteamTool indirilemedi: {}", e),
+                };
+            }
+        };
+        let mut zip_bytes = Vec::new();
+        if let Err(e) = resp.into_reader().read_to_end(&mut zip_bytes) {
+            return ActionResult {
+                ok: false,
+                message: format!("OpenSteamTool arşivi okunamadı: {}", e),
+            };
+        }
+        let mut archive = match zip::ZipArchive::new(Cursor::new(zip_bytes)) {
+            Ok(a) => a,
+            Err(e) => {
+                return ActionResult {
+                    ok: false,
+                    message: format!("ZIP açılamadı: {}", e),
+                };
+            }
+        };
+        for i in 0..archive.len() {
+            if let Ok(mut file) = archive.by_index(i) {
+                let name = file.name().to_string();
+                if matches!(
+                    name.as_str(),
+                    "dwmapi.dll" | "xinput1_4.dll" | "OpenSteamTool.dll"
+                ) {
+                    let mut buf = Vec::new();
+                    if file.read_to_end(&mut buf).is_ok() {
+                        if let Err(e) = fs::write(steam_root.join(&name), &buf) {
+                            return ActionResult {
+                                ok: false,
+                                message: format!("{} yazılamadı: {}", name, e),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        let lua_escaped = lua_dir.to_string_lossy().replace('\\', "/");
+        let toml_body = DEFAULT_TOML.replace(
+            "paths = []",
+            &format!("paths = [\"{}\"]", lua_escaped),
+        );
+        let _ = fs::write(steam_root.join("opensteamtool.toml"), toml_body.as_bytes());
+        let _ = fs::write(
+            steam_root.join("nopus_infra.json"),
+            r#"{"engine":"OpenSteamTool-x64","version":"3.2.1"}"#,
+        );
+        return ActionResult {
+            ok: true,
+            message: format!(
+                "64-bit Steam algılandı! OpenSteamTool x64 kuruldu -> {}",
+                steam_root.display()
+            ),
+        };
+    }
+
+    // 32-bit Steam: MUST remove x64 hijack DLLs to prevent 'Failed to load steamui.dll'
+    let removed = match clean_legacy_steam_dlls(steam_root) {
+        Ok(r) => r,
+        Err(e) => {
+            return ActionResult {
+                ok: false,
+                message: e,
+            };
+        }
+    };
+
+    let _ = fs::write(
+        steam_root.join("nopus_infra.json"),
+        r#"{"engine":"NopusNative-x86safe","version":"3.2.1"}"#,
+    );
+
     let cleaned_note = if removed.is_empty() {
         "temiz".to_string()
     } else {
-        format!("{} eski dosya silindi", removed.len())
+        format!("{} uyumsuz x64 DLL temizlendi", removed.len())
     };
 
     ActionResult {
         ok: true,
         message: format!(
-            "Nopus yerel altyapısı kuruldu ({}) -> {}",
-            cleaned_note,
-            steam_root.display()
+            "Steam 32-bit (x86) algılandı ({}). Çökme önlendi; oyunların Steam kütüphanesinde görünmesi için Steam > Ayarlar > Arayüz/Hesap > Beta'dan 64-bit Steam'e geçip tekrar Fix'e basın.",
+            cleaned_note
         ),
     }
 }

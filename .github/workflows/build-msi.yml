@@ -48,8 +48,8 @@ jobs:
       - name: Build setupnopus.msi
         shell: pwsh
         run: |
-          candle.exe setupnopus.wxs -o setupnopus.wixobj
-          light.exe -ext WixUIExtension setupnopus.wixobj -o dist_win\setupnopus.msi
+          candle.exe -arch x64 setupnopus.wxs -o setupnopus.wixobj
+          light.exe -sval -ext WixUIExtension setupnopus.wixobj -o dist_win\setupnopus.msi
 
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v4

@@ -171,6 +171,19 @@ pub fn write_game_lua(
         };
     }
 
+    if depotkeys::current_count() == 0 {
+        let loaded = depotkeys::load_cached_depotkeys();
+        if loaded == 0 {
+            let sync_res = depotkeys::sync_depotkeys();
+            if !sync_res.ok && depotkeys::current_count() == 0 {
+                return ActionResult {
+                    ok: false,
+                    message: format!("Depot anahtarları indirilemedi: {}", sync_res.message),
+                };
+            }
+        }
+    }
+
     let lua_dir = steam_root.join("config").join("lua");
     if let Err(e) = fs::create_dir_all(&lua_dir) {
         return ActionResult {

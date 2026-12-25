@@ -221,8 +221,22 @@ pub fn write_game_lua(
         }
     }
 
-    let _ = inject_keys_into_config_vdf(steam_root, &kv_pairs);
-    let _ = ensure_appmanifest_acf(steam_root, clean_app);
+    let vdf_added = match inject_keys_into_config_vdf(steam_root, &kv_pairs) {
+        Ok(n) => n,
+        Err(e) => {
+            return ActionResult {
+                ok: false,
+                message: format!("config.vdf güncellenemedi: {}", e),
+            };
+        }
+    };
+
+    if let Err(e) = ensure_appmanifest_acf(steam_root, clean_app) {
+        return ActionResult {
+            ok: false,
+            message: format!("appmanifest_{}.acf oluşturulamadı: {}", clean_app, e),
+        };
+    }
 
     let target_file = lua_dir.join(format!("{}.lua", clean_app));
     let body = lines.join("\n") + "\n";
@@ -231,9 +245,10 @@ pub fn write_game_lua(
         Ok(_) => ActionResult {
             ok: true,
             message: format!(
-                "{} kütüphaneye eklendi ({} depot/DLC + appmanifest)",
+                "{} kütüphaneye eklendi ({} depot/DLC, {} key config.vdf'ye yazıldı + appmanifest)",
                 clean_app,
-                written_depots.len()
+                written_depots.len(),
+                vdf_added
             ),
         },
         Err(e) => ActionResult {
@@ -302,42 +317,90 @@ fn ensure_appmanifest_acf(steam_root: &Path, app_id: &str) -> std::io::Result<()
     fs::write(&acf_path, acf.as_bytes())
 }
 
-fn inject_keys_into_config_vdf(steam_root: &Path, pairs: &[(String, String)]) -> std::io::Result<()> {
+fn find_matching_brace(s: &str, open_pos: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in s[open_pos..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            '{' if !in_quotes => depth += 1,
+            '}' if !in_quotes => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(open_pos + idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn inject_keys_into_config_vdf(
+    steam_root: &Path,
+    pairs: &[(String, String)],
+) -> std::io::Result<usize> {
     if pairs.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let vdf_path = steam_root.join("config").join("config.vdf");
     if !vdf_path.exists() {
-        return Ok(());
+        return Ok(0);
     }
-    let content = fs::read_to_string(&vdf_path)?;
-    let Some(depots_idx) = content.find("\"depots\"") else {
-        return Ok(());
-    };
-    let Some(brace_rel) = content[depots_idx..].find('{') else {
-        return Ok(());
-    };
-    let insert_pos = depots_idx + brace_rel + 1;
+    let mut content = fs::read_to_string(&vdf_path)?;
 
+    let (insert_pos, block_end) = if let Some(depots_idx) = content.find("\"depots\"") {
+        let Some(brace_rel) = content[depots_idx..].find('{') else {
+            return Ok(0);
+        };
+        let open_pos = depots_idx + brace_rel;
+        let end_pos = find_matching_brace(&content, open_pos).unwrap_or(content.len());
+        (open_pos + 1, end_pos)
+    } else if let Some(steam_idx) = content.find("\"Steam\"") {
+        let Some(brace_rel) = content[steam_idx..].find('{') else {
+            return Ok(0);
+        };
+        let open_pos = steam_idx + brace_rel + 1;
+        let depots_stub = "\n\t\t\t\t\"depots\"\n\t\t\t\t{\n\t\t\t\t}";
+        content.insert_str(open_pos, depots_stub);
+        let new_depots_idx = open_pos + depots_stub.find("\"depots\"").unwrap_or(0);
+        let new_brace_rel = content[new_depots_idx..].find('{').unwrap_or(0);
+        let new_open = new_depots_idx + new_brace_rel;
+        let new_end = find_matching_brace(&content, new_open).unwrap_or(content.len());
+        (new_open + 1, new_end)
+    } else {
+        return Ok(0);
+    };
+
+    let depots_slice = &content[insert_pos..block_end];
     let mut additions = String::new();
+    let mut added = 0usize;
     for (did, key) in pairs {
         let needle = format!("\"{}\"", did);
-        if !content[insert_pos..].contains(&needle) {
+        if !depots_slice.contains(&needle) {
             additions.push_str(&format!(
                 "\n\t\t\t\t\t\"{}\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"DecryptionKey\"\t\t\"{}\"\n\t\t\t\t\t}}",
                 did, key
             ));
+            added += 1;
         }
     }
     if additions.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
 
     let mut updated = String::with_capacity(content.len() + additions.len());
     updated.push_str(&content[..insert_pos]);
     updated.push_str(&additions);
     updated.push_str(&content[insert_pos..]);
-    fs::write(&vdf_path, updated.as_bytes())
+    fs::write(&vdf_path, updated.as_bytes())?;
+    Ok(added)
 }
 
 pub fn remove_game_lua(steam_root: &Path, app_id: &str) -> ActionResult {

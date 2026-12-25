@@ -26,7 +26,16 @@ export function callNopus<T = unknown>(
   }
   const id = `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
   return new Promise<T>((resolve) => {
-    pending.set(id, (val) => resolve(val as T))
+    const timer = setTimeout(() => {
+      if (pending.has(id)) {
+        pending.delete(id)
+        resolve({ ok: false, message: `IPC zaman aşımı (${cmd}).` } as T)
+      }
+    }, 30000)
+    pending.set(id, (val) => {
+      clearTimeout(timer)
+      resolve(val as T)
+    })
     window.ipc!.postMessage(JSON.stringify({ id, cmd, args }))
   })
 }

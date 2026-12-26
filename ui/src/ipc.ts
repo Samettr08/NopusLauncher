@@ -13,9 +13,19 @@ window.__nopusResolve = (id: string, payload: unknown) => {
   const cb = pending.get(id)
   if (cb) {
     pending.delete(id)
+    if (typeof payload === 'string') {
+      try {
+        cb(JSON.parse(payload))
+        return
+      } catch {
+        // pass raw string if not JSON
+      }
+    }
     cb(payload)
   }
 }
+
+const LONG_TIMEOUT_CMDS = new Set(['sync_depotkeys', 'add_game', 'fix_all', 'install_opensteamtool'])
 
 export function callNopus<T = unknown>(
   cmd: string,
@@ -24,6 +34,7 @@ export function callNopus<T = unknown>(
   if (!window.ipc) {
     return mockFallback<T>(cmd, args)
   }
+  const timeoutMs = LONG_TIMEOUT_CMDS.has(cmd) ? 120000 : 30000
   const id = `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
   return new Promise<T>((resolve) => {
     const timer = setTimeout(() => {
@@ -31,7 +42,7 @@ export function callNopus<T = unknown>(
         pending.delete(id)
         resolve({ ok: false, message: `IPC zaman aşımı (${cmd}).` } as T)
       }
-    }, 30000)
+    }, timeoutMs)
     pending.set(id, (val) => {
       clearTimeout(timer)
       resolve(val as T)

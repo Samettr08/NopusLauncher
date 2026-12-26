@@ -1,4 +1,5 @@
 mod depotkeys;
+mod nopus_engine;
 mod opensteamtool;
 mod steam;
 
@@ -10,6 +11,7 @@ use std::os::raw::c_char;
 #[derive(Serialize)]
 struct InitPayload {
     cache_dir: String,
+    games_dir: String,
     depotkeys_count: usize,
     infra: opensteamtool::InfraStatus,
     installed_games: Vec<steam::InstalledGame>,
@@ -35,8 +37,16 @@ fn to_c_json<T: Serialize>(val: &T) -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn nopus_init(custom_steam_path: *const c_char) -> *mut c_char {
     let custom = cstr_to_string(custom_steam_path);
+    let _ = nopus_engine::init_engine();
+
     let count = if depotkeys::current_count() == 0 {
-        depotkeys::load_cached_depotkeys()
+        let loaded = depotkeys::load_cached_depotkeys();
+        if loaded == 0 {
+            std::thread::spawn(|| {
+                let _ = depotkeys::sync_depotkeys();
+            });
+        }
+        loaded
     } else {
         depotkeys::current_count()
     };
@@ -55,13 +65,11 @@ pub extern "C" fn nopus_init(custom_steam_path: *const c_char) -> *mut c_char {
 
     let installed_ids: HashSet<String> =
         installed_games.iter().map(|g| g.app_id.clone()).collect();
-    let lua_games = steam_root
-        .as_deref()
-        .map(|r| steam::scan_lua_games(r, &installed_ids))
-        .unwrap_or_default();
+    let lua_games = nopus_engine::list_games(&installed_ids, steam_root.as_deref());
 
     let payload = InitPayload {
         cache_dir: depotkeys::cache_dir().to_string_lossy().to_string(),
+        games_dir: nopus_engine::games_dir().to_string_lossy().to_string(),
         depotkeys_count: count,
         infra,
         installed_games,
@@ -87,18 +95,13 @@ pub extern "C" fn nopus_search_depotkeys(query: *const c_char, limit: usize) -> 
 #[no_mangle]
 pub extern "C" fn nopus_install_opensteamtool(custom_steam_path: *const c_char) -> *mut c_char {
     let custom = cstr_to_string(custom_steam_path);
-    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+    let root = steam::detect_steam_path(if custom.is_empty() {
         None
     } else {
         Some(custom.as_str())
-    }) else {
-        return to_c_json(&steam::ActionResult {
-            ok: false,
-            message: "Steam kurulum klasörü bulunamadı. Ayarlardan yolu belirtin.".into(),
-        });
-    };
+    });
 
-    let res = opensteamtool::install_opensteamtool(&root);
+    let res = opensteamtool::install_opensteamtool_opt(root.as_deref());
     to_c_json(&res)
 }
 
@@ -112,21 +115,16 @@ pub extern "C" fn nopus_add_game_to_library(
     let app = cstr_to_string(app_id);
     let depots_raw = cstr_to_string(depots_json);
 
-    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+    let root = steam::detect_steam_path(if custom.is_empty() {
         None
     } else {
         Some(custom.as_str())
-    }) else {
-        return to_c_json(&steam::ActionResult {
-            ok: false,
-            message: "Steam kurulum klasörü bulunamadı.".into(),
-        });
-    };
+    });
 
     let extra_depots: Vec<opensteamtool::CustomDepotInput> =
         serde_json::from_str(&depots_raw).unwrap_or_default();
 
-    let res = opensteamtool::write_game_lua(&root, &app, &extra_depots);
+    let res = nopus_engine::add_game(root.as_deref(), &app, None, &extra_depots);
     to_c_json(&res)
 }
 
@@ -138,18 +136,13 @@ pub extern "C" fn nopus_remove_game_lua(
     let custom = cstr_to_string(custom_steam_path);
     let app = cstr_to_string(app_id);
 
-    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+    let root = steam::detect_steam_path(if custom.is_empty() {
         None
     } else {
         Some(custom.as_str())
-    }) else {
-        return to_c_json(&steam::ActionResult {
-            ok: false,
-            message: "Steam kurulum klasörü bulunamadı.".into(),
-        });
-    };
+    });
 
-    let res = opensteamtool::remove_game_lua(&root, &app);
+    let res = nopus_engine::remove_game(root.as_deref(), &app);
     to_c_json(&res)
 }
 
@@ -198,18 +191,13 @@ pub extern "C" fn nopus_toggle_dlc_in_lua(
     let app = cstr_to_string(app_id);
     let dlc = cstr_to_string(dlc_id);
 
-    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+    let root = steam::detect_steam_path(if custom.is_empty() {
         None
     } else {
         Some(custom.as_str())
-    }) else {
-        return to_c_json(&steam::ActionResult {
-            ok: false,
-            message: "Steam kurulum klasörü bulunamadı.".into(),
-        });
-    };
+    });
 
-    let res = opensteamtool::toggle_dlc_in_lua(&root, &app, &dlc, enable);
+    let res = nopus_engine::toggle_dlc(root.as_deref(), &app, &dlc, enable);
     to_c_json(&res)
 }
 
@@ -236,47 +224,73 @@ pub extern "C" fn nopus_import_lua_file(
     let custom = cstr_to_string(custom_steam_path);
     let fname = cstr_to_string(file_name);
     let body = cstr_to_string(content);
-    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+    let root = steam::detect_steam_path(if custom.is_empty() {
         None
     } else {
         Some(custom.as_str())
-    }) else {
-        return to_c_json(&steam::ActionResult {
-            ok: false,
-            message: "Steam kurulum klasörü bulunamadı.".into(),
-        });
-    };
-    let res = opensteamtool::import_lua_file(&root, &fname, &body);
+    });
+    let res = nopus_engine::import_lua(root.as_deref(), &fname, &body);
     to_c_json(&res)
 }
 
 #[no_mangle]
 pub extern "C" fn nopus_fix_all(custom_steam_path: *const c_char) -> *mut c_char {
     let custom = cstr_to_string(custom_steam_path);
-    let Some(root) = steam::detect_steam_path(if custom.is_empty() {
+    let root = steam::detect_steam_path(if custom.is_empty() {
         None
     } else {
         Some(custom.as_str())
-    }) else {
-        return to_c_json(&steam::ActionResult {
-            ok: false,
-            message: "Steam kurulum klasörü bulunamadı.".into(),
-        });
-    };
-    steam::stop_steam();
-    let install_res = opensteamtool::install_opensteamtool(&root);
+    });
+    let install_res = opensteamtool::install_opensteamtool_opt(root.as_deref());
     if !install_res.ok {
         return to_c_json(&install_res);
     }
-    let restart_res = steam::restart_steam(Some(&root));
-    to_c_json(&steam::ActionResult {
-        ok: restart_res.ok,
-        message: if restart_res.ok {
-            "Altyapı onarıldı ve Steam yeniden başlatıldı.".into()
-        } else {
-            format!("Altyapı kuruldu. {}", restart_res.message)
-        },
-    })
+    if let Some(ref r) = root {
+        let restart_res = steam::restart_steam(Some(r));
+        return to_c_json(&steam::ActionResult {
+            ok: true,
+            message: if restart_res.ok {
+                "NopusEngine v4.0 onarıldı ve Steam yenilendi.".into()
+            } else {
+                format!("NopusEngine v4.0 onarıldı. ({})", restart_res.message)
+            },
+        });
+    }
+    to_c_json(&install_res)
+}
+
+#[no_mangle]
+pub extern "C" fn nopus_set_game_exe(
+    app_id: *const c_char,
+    exe_path: *const c_char,
+) -> *mut c_char {
+    let app = cstr_to_string(app_id);
+    let exe = cstr_to_string(exe_path);
+    let res = nopus_engine::set_game_exe(&app, &exe);
+    to_c_json(&res)
+}
+
+#[no_mangle]
+pub extern "C" fn nopus_launch_game(
+    custom_steam_path: *const c_char,
+    app_id: *const c_char,
+) -> *mut c_char {
+    let custom = cstr_to_string(custom_steam_path);
+    let app = cstr_to_string(app_id);
+    let root = steam::detect_steam_path(if custom.is_empty() {
+        None
+    } else {
+        Some(custom.as_str())
+    });
+    let res = nopus_engine::launch_game(&app, root.as_deref());
+    to_c_json(&res)
+}
+
+#[no_mangle]
+pub extern "C" fn nopus_open_folder(folder_path: *const c_char) -> *mut c_char {
+    let path = cstr_to_string(folder_path);
+    let res = nopus_engine::open_folder(&path);
+    to_c_json(&res)
 }
 
 #[no_mangle]
@@ -332,6 +346,34 @@ mod tests {
         assert!(rm_res.ok);
         assert!(!lua_path.exists());
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_nopus_engine_standalone_flow() {
+        nopus_engine::init_engine().unwrap();
+        let add = nopus_engine::add_game(
+            None,
+            "1091500",
+            Some("Cyberpunk 2077"),
+            &[opensteamtool::CustomDepotInput {
+                depot_id: "1091501".into(),
+                key: Some("deadbeef".into()),
+            }],
+        );
+        assert!(add.ok, "add failed: {}", add.message);
+
+        let game = nopus_engine::get_game("1091500").expect("game should exist in library.json");
+        assert_eq!(game.name, "Cyberpunk 2077");
+        assert!(game.depots.iter().any(|d| d.depot_id == "1091501" && d.key == "deadbeef"));
+
+        let dlc_on = nopus_engine::toggle_dlc(None, "1091500", "2138330", true);
+        assert!(dlc_on.ok);
+        let game_after_dlc = nopus_engine::get_game("1091500").unwrap();
+        assert!(game_after_dlc.dlcs.contains(&"2138330".to_string()));
+
+        let rm = nopus_engine::remove_game(None, "1091500");
+        assert!(rm.ok);
+        assert!(nopus_engine::get_game("1091500").is_none());
     }
 }
 

@@ -67,22 +67,24 @@ fn has_legacy_hijack_dll(steam_root: &Path) -> bool {
 }
 
 pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
+    let _ = crate::nopus_engine::init_engine();
+    let db_present = crate::nopus_engine::library_db_path().exists();
+    let games_dir_present = crate::nopus_engine::games_dir().exists();
+    let cfg_present = crate::nopus_engine::engine_config_path().exists();
+
     let Some(root) = steam_root else {
         return InfraStatus {
             steam_found: false,
             steam_path: String::new(),
-            dwmapi_present: false,
-            xinput_present: false,
-            core_dll_present: false,
-            toml_present: false,
-            lua_dir_present: false,
-            ready: false,
+            dwmapi_present: true,
+            xinput_present: true,
+            core_dll_present: db_present,
+            toml_present: cfg_present,
+            lua_dir_present: games_dir_present,
+            ready: db_present && games_dir_present,
         };
     };
 
-    let nopus_marker = root.join("nopus_infra.json").exists();
-    let lua_dir_present = root.join("config").join("lua").exists();
-    let config_vdf = root.join("config").join("config.vdf").exists();
     let legacy_dirty = has_legacy_hijack_dll(root);
 
     InfraStatus {
@@ -90,57 +92,48 @@ pub fn check_infra(steam_root: Option<&Path>) -> InfraStatus {
         steam_path: root.to_string_lossy().to_string(),
         dwmapi_present: !legacy_dirty,
         xinput_present: !legacy_dirty,
-        core_dll_present: nopus_marker || config_vdf,
-        toml_present: nopus_marker,
-        lua_dir_present,
-        ready: !legacy_dirty && lua_dir_present && (nopus_marker || config_vdf),
+        core_dll_present: db_present,
+        toml_present: cfg_present,
+        lua_dir_present: games_dir_present,
+        ready: !legacy_dirty && db_present && games_dir_present,
     }
 }
 
-pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
-    crate::steam::stop_steam();
+pub fn install_opensteamtool_opt(steam_root: Option<&Path>) -> ActionResult {
+    if let Err(e) = crate::nopus_engine::init_engine() {
+        return ActionResult {
+            ok: false,
+            message: format!("NopusEngine başlatılamadı: {}", e),
+        };
+    }
 
-    let removed = match clean_legacy_steam_dlls(steam_root) {
-        Ok(r) => r,
-        Err(e) => {
-            return ActionResult {
-                ok: false,
-                message: e,
-            };
+    let mut removed = Vec::new();
+    if let Some(root) = steam_root {
+        crate::steam::stop_steam();
+        match clean_legacy_steam_dlls(root) {
+            Ok(r) => removed = r,
+            Err(e) => {
+                return ActionResult {
+                    ok: false,
+                    message: e,
+                };
+            }
         }
-    };
+        let _ = fs::create_dir_all(root.join("config").join("lua"));
+        let _ = fs::create_dir_all(root.join("depotcache"));
+        let _ = fs::create_dir_all(root.join("steamapps").join("common"));
 
-    let lua_dir = steam_root.join("config").join("lua");
-    if let Err(e) = fs::create_dir_all(&lua_dir) {
-        return ActionResult {
-            ok: false,
-            message: format!("Kütüphane klasörü oluşturulamadı: {}", e),
-        };
+        let vdf_path = root.join("config").join("config.vdf");
+        let vdf_bak = root.join("config").join("config.vdf.nopus_bak");
+        if vdf_path.exists() && !vdf_bak.exists() {
+            let _ = fs::copy(&vdf_path, &vdf_bak);
+        }
+
+        let _ = fs::write(
+            root.join("nopus_infra.json"),
+            r#"{"engine":"NopusEngine","version":"4.0.0"}"#,
+        );
     }
-
-    let _ = fs::create_dir_all(steam_root.join("depotcache"));
-    let _ = fs::create_dir_all(steam_root.join("steamapps").join("common"));
-
-    let vdf_path = steam_root.join("config").join("config.vdf");
-    let vdf_bak = steam_root.join("config").join("config.vdf.nopus_bak");
-    if vdf_path.exists() && !vdf_bak.exists() {
-        let _ = fs::copy(&vdf_path, &vdf_bak);
-    }
-
-    if !steam_root.join("steamui.dll").exists() {
-        return ActionResult {
-            ok: false,
-            message: format!(
-                "{} içinde steamui.dll bulunamadı. Steam kurulumunu doğrulayın.",
-                steam_root.display()
-            ),
-        };
-    }
-
-    let _ = fs::write(
-        steam_root.join("nopus_infra.json"),
-        r#"{"engine":"NopusEngine","version":"3.3.0"}"#,
-    );
 
     let cleaned_note = if removed.is_empty() {
         "temiz".to_string()
@@ -151,11 +144,15 @@ pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
     ActionResult {
         ok: true,
         message: format!(
-            "NopusEngine v3.3.0 kuruldu ({}) -> {}",
+            "NopusEngine v4.0.0 hazır ({}) -> {}",
             cleaned_note,
-            steam_root.display()
+            crate::nopus_engine::games_dir().display()
         ),
     }
+}
+
+pub fn install_opensteamtool(steam_root: &Path) -> ActionResult {
+    install_opensteamtool_opt(Some(steam_root))
 }
 
 pub fn write_game_lua(
@@ -269,6 +266,18 @@ pub fn write_game_lua(
             message: format!("Kayıt yazılamadı: {}", e),
         },
     }
+}
+
+pub fn write_game_lua_best_effort(
+    steam_root: &Path,
+    app_id: &str,
+    extra_depots: &[CustomDepotInput],
+) -> ActionResult {
+    write_game_lua(steam_root, app_id, extra_depots)
+}
+
+pub fn fetch_steam_app_name_safe(app_id: &str) -> String {
+    fetch_steam_app_name(app_id)
 }
 
 fn fetch_steam_app_name(app_id: &str) -> String {

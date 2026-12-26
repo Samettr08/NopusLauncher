@@ -50,10 +50,40 @@ impl NopusDll {
         #[cfg(not(windows))]
         let dll_name = "libnopus.so";
 
-        let dll_path = exe_dir.join(dll_name);
-        let lib = unsafe { Library::new(&dll_path) }
-            .or_else(|_| unsafe { Library::new(dll_name) })
-            .map_err(|e| format!("{} yüklenemedi: {}", dll_name, e))?;
+        let mut candidates = vec![exe_dir.join(dll_name)];
+        if let Ok(cwd) = std::env::current_dir() {
+            let p = cwd.join(dll_name);
+            if !candidates.contains(&p) {
+                candidates.push(p);
+            }
+        }
+        if let Some(parent) = exe_dir.parent() {
+            let p = parent.join(dll_name);
+            if !candidates.contains(&p) {
+                candidates.push(p);
+            }
+        }
+
+        let mut last_err = String::new();
+        for path in &candidates {
+            if path.exists() {
+                match unsafe { Library::new(path) } {
+                    Ok(lib) => return Ok(Self { _lib: lib }),
+                    Err(e) => last_err = format!("{} ({})", e, path.display()),
+                }
+            }
+        }
+
+        let lib = unsafe { Library::new(dll_name) }.map_err(|e| {
+            let tried: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+            format!(
+                "{} yüklenemedi: {}\nAranan konumlar: {}\nSon detay: {}",
+                dll_name,
+                e,
+                tried.join(", "),
+                last_err
+            )
+        })?;
 
         Ok(Self { _lib: lib })
     }
@@ -265,6 +295,53 @@ impl NopusDll {
         self.call_free(ptr)
     }
 
+    fn set_game_exe(&self, app_id: &str, exe_path: &str) -> String {
+        let c_app = CString::new(app_id).unwrap_or_default();
+        let c_exe = CString::new(exe_path).unwrap_or_default();
+        let Ok(f) = (unsafe {
+            self._lib
+                .get::<Symbol<unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_char>>(
+                    b"nopus_set_game_exe",
+                )
+        }) else {
+            return r#"{"ok":false,"message":"nopus_set_game_exe bulunamadı (nopus.dll güncel değil)"}"#
+                .to_string();
+        };
+        let ptr = unsafe { f(c_app.as_ptr(), c_exe.as_ptr()) };
+        self.call_free(ptr)
+    }
+
+    fn launch_game(&self, steam_path: &str, app_id: &str) -> String {
+        let c_path = CString::new(steam_path).unwrap_or_default();
+        let c_app = CString::new(app_id).unwrap_or_default();
+        let Ok(f) = (unsafe {
+            self._lib
+                .get::<Symbol<unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_char>>(
+                    b"nopus_launch_game",
+                )
+        }) else {
+            return r#"{"ok":false,"message":"nopus_launch_game bulunamadı (nopus.dll güncel değil)"}"#
+                .to_string();
+        };
+        let ptr = unsafe { f(c_path.as_ptr(), c_app.as_ptr()) };
+        self.call_free(ptr)
+    }
+
+    fn open_folder(&self, folder_path: &str) -> String {
+        let c_path = CString::new(folder_path).unwrap_or_default();
+        let Ok(f) = (unsafe {
+            self._lib
+                .get::<Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char>>(
+                    b"nopus_open_folder",
+                )
+        }) else {
+            return r#"{"ok":false,"message":"nopus_open_folder bulunamadı (nopus.dll güncel değil)"}"#
+                .to_string();
+        };
+        let ptr = unsafe { f(c_path.as_ptr()) };
+        self.call_free(ptr)
+    }
+
     fn get_steam_profile(&self, steam_path: &str) -> String {
         let c_path = CString::new(steam_path).unwrap_or_default();
         let Ok(f) = (unsafe {
@@ -432,6 +509,19 @@ fn main() {
                         dll_bg.import_lua_file(steam_path, fname, body)
                     }
                     "fix_all" => dll_bg.fix_all(steam_path),
+                    "set_game_exe" => {
+                        let app_id = args["app_id"].as_str().unwrap_or("");
+                        let exe_path = args["exe_path"].as_str().unwrap_or("");
+                        dll_bg.set_game_exe(app_id, exe_path)
+                    }
+                    "launch_game" => {
+                        let app_id = args["app_id"].as_str().unwrap_or("");
+                        dll_bg.launch_game(steam_path, app_id)
+                    }
+                    "open_folder" => {
+                        let folder_path = args["folder_path"].as_str().unwrap_or("");
+                        dll_bg.open_folder(folder_path)
+                    }
                     "get_steam_profile" => dll_bg.get_steam_profile(steam_path),
                     _ => r#"{"ok":false,"message":"Bilinmeyen komut"}"#.to_string(),
                 };
@@ -484,7 +574,9 @@ fn main() {
                 }
                 UserEvent::IpcResponse { id, payload } => {
                     let id_json = serde_json::to_string(&id).unwrap_or_else(|_| "\"\"".into());
-                    let script = format!("window.__nopusResolve({}, {});", id_json, payload);
+                    let payload_json =
+                        serde_json::to_string(&payload).unwrap_or_else(|_| "\"{}\"".into());
+                    let script = format!("window.__nopusResolve({}, {});", id_json, payload_json);
                     let _ = webview.evaluate_script(&script);
                 }
             },

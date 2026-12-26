@@ -62,10 +62,14 @@ interface LuaGameEntry {
   active_depots: string[]
   installed_on_system: boolean
   in_depotkeys: boolean
+  name?: string | null
+  exe_path?: string | null
+  install_dir?: string | null
 }
 
 interface InitPayload {
   cache_dir: string
+  games_dir?: string
   depotkeys_count: number
   infra: InfraStatus
   installed_games: InstalledGame[]
@@ -121,6 +125,8 @@ interface SteamAppLookup {
   matched_depots: { depot_id: string; key: string }[]
   installed_on_system: boolean
   in_lua: boolean
+  exe_path?: string
+  install_dir?: string
   message: string
 }
 
@@ -227,6 +233,7 @@ export default function App() {
   const [addSearch, setAddSearch] = useState('')
   const [addSearchResults, setAddSearchResults] = useState<StoreCapsule[]>([])
   const [dragActive, setDragActive] = useState(false)
+  const [exeInput, setExeInput] = useState('')
 
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null)
@@ -331,8 +338,8 @@ export default function App() {
       const lua = luaMap.get(appId)
       return {
         app_id: appId,
-        name: inst?.name || resolvedNames[appId] || `Steam App #${appId}`,
-        installed_on_system: Boolean(inst),
+        name: inst?.name || lua?.name || resolvedNames[appId] || `Steam App #${appId}`,
+        installed_on_system: Boolean(inst) || Boolean(lua?.installed_on_system),
         in_lua: Boolean(lua),
         depot_count: lua?.depot_count ?? 0,
       }
@@ -379,6 +386,7 @@ export default function App() {
     setBusy(null)
     if (res.ok) {
       setSelectedLibDetail(res)
+      setExeInput(res.exe_path || '')
       if (res.name) {
         setResolvedNames((prev) => ({ ...prev, [appId]: res.name }))
       }
@@ -1786,56 +1794,92 @@ export default function App() {
                       background: 'rgba(14, 20, 27, 0.72)',
                       borderBottom: '1px solid rgba(255,255,255,0.06)',
                       display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: 12,
+                      flexDirection: 'column',
+                      gap: 10,
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      {selectedLibDetail?.installed_on_system ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                         <button
                           className="steam-btn steam-btn-green"
                           style={{ padding: '9px 26px', fontSize: 14 }}
-                          onClick={() =>
-                            callNopus('launch_steam_uri', {
-                              uri: `steam://rungameid/${selectedLibAppId}`,
+                          onClick={async () => {
+                            const res = await callNopus<ActionResult>('launch_game', {
+                              steam_path: steamPath,
+                              app_id: selectedLibAppId,
                             })
-                          }
+                            notify(res.ok, res.message)
+                          }}
                         >
                           <Play size={16} />
                           <span>OYNA</span>
                         </button>
-                      ) : (
+
                         <button
-                          className="steam-btn steam-btn-blue"
-                          style={{ padding: '9px 26px', fontSize: 14 }}
-                          onClick={() =>
-                            callNopus('launch_steam_uri', {
-                              uri: `steam://install/${selectedLibAppId}`,
+                          className="steam-btn"
+                          onClick={async () => {
+                            const res = await callNopus<ActionResult>('open_folder', {
+                              folder_path: selectedLibDetail?.install_dir || data?.games_dir || '',
                             })
-                          }
+                            if (!res.ok) notify(false, res.message)
+                          }}
                         >
-                          <Download size={16} />
-                          <span>YÜKLE</span>
+                          <FolderOpen size={14} />
+                          <span>Klasörü Aç</span>
                         </button>
-                      )}
 
-                      <button
-                        className="steam-btn"
-                        disabled={busy === `add_${selectedLibAppId}`}
-                        onClick={() => handleAddGameById(selectedLibAppId, selectedLibDetail)}
-                      >
-                        <RefreshCw size={14} />
-                        <span>Yeniden Kur</span>
-                      </button>
+                        <button
+                          className="steam-btn"
+                          disabled={busy === `add_${selectedLibAppId}`}
+                          onClick={() => handleAddGameById(selectedLibAppId, selectedLibDetail)}
+                        >
+                          <RefreshCw size={14} />
+                          <span>Yeniden Kur</span>
+                        </button>
 
+                        <button
+                          className="steam-btn steam-btn-danger"
+                          onClick={() => handleRemoveFromLibrary(selectedLibAppId)}
+                        >
+                          <Trash2 size={14} />
+                          <span>Kütüphaneden Kaldır</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <input
+                        className="steam-input"
+                        style={{ flex: 1, minWidth: 260, fontSize: 12, padding: '6px 10px' }}
+                        placeholder="Yerel oyun .exe yolu (ör: C:\Games\Cyberpunk\bin\x64\Cyberpunk2077.exe)"
+                        value={exeInput}
+                        onChange={(e) => setExeInput(e.target.value)}
+                      />
                       <button
-                        className="steam-btn steam-btn-danger"
-                        onClick={() => handleRemoveFromLibrary(selectedLibAppId)}
+                        className="steam-btn steam-btn-blue"
+                        style={{ padding: '6px 12px', fontSize: 12 }}
+                        onClick={async () => {
+                          const res = await callNopus<ActionResult>('set_game_exe', {
+                            app_id: selectedLibAppId,
+                            exe_path: exeInput,
+                          })
+                          notify(res.ok, res.message)
+                          if (res.ok) {
+                            await refreshState()
+                            await openLibraryGame(selectedLibAppId)
+                          }
+                        }}
                       >
-                        <Trash2 size={14} />
-                        <span>Kütüphaneden Kaldır</span>
+                        <Gamepad2 size={13} />
+                        <span>Oyun Dosyası (.exe) Bağla</span>
                       </button>
                     </div>
                   </div>
@@ -2083,9 +2127,10 @@ export default function App() {
                 </div>
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
-                  <StatusPill label="Nopus Çekirdek DLL" ok={Boolean(data?.infra.core_dll_present)} />
-                  <StatusPill label="Sistem Kancası" ok={Boolean(data?.infra.dwmapi_present && data?.infra.xinput_present)} />
-                  <StatusPill label="Kütüphane Klasörü" ok={Boolean(data?.infra.lua_dir_present)} />
+                  <StatusPill label="NopusEngine v4.0 DB" ok={Boolean(data?.infra.core_dll_present)} />
+                  <StatusPill label="DLL / Sistem Temiz" ok={Boolean(data?.infra.dwmapi_present && data?.infra.xinput_present)} />
+                  <StatusPill label="Nopus Oyun Klasörü" ok={Boolean(data?.infra.lua_dir_present)} />
+                  <StatusPill label={`DepotKeys (${data?.depotkeys_count ?? 0})`} ok={(data?.depotkeys_count ?? 0) > 0} />
                 </div>
 
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -2096,6 +2141,15 @@ export default function App() {
                   >
                     <Wrench size={15} />
                     <span>{busy === 'infra' ? 'Kuruluyor...' : 'Altyapıyı Yeniden Kur'}</span>
+                  </button>
+                  <button
+                    className="steam-btn"
+                    onClick={() =>
+                      callNopus<ActionResult>('open_folder', { folder_path: data?.games_dir || '' })
+                    }
+                  >
+                    <FolderOpen size={15} />
+                    <span>Oyun Klasörünü Aç</span>
                   </button>
                   <button
                     className="steam-btn"
@@ -2342,10 +2396,21 @@ export default function App() {
               </div>
               <input
                 className="steam-input"
-                placeholder="Oyun adını yazın (ör: Cyberpunk, Elden Ring, GTA)..."
+                placeholder="Oyun adı veya AppID yazın (ör: Cyberpunk, 1091500)..."
                 value={addSearch}
                 onChange={(e) => setAddSearch(e.target.value)}
               />
+
+              {/^\d{2,10}$/.test(addSearch.trim()) && (
+                <button
+                  className="steam-btn steam-btn-blue"
+                  disabled={busy === `add_${addSearch.trim()}`}
+                  onClick={() => handleAddGameById(addSearch.trim())}
+                >
+                  <Plus size={14} />
+                  <span>AppID #{addSearch.trim()} ile Direkt Kütüphaneye Ekle</span>
+                </button>
+              )}
 
               {addSearchResults.length > 0 && (
                 <div className="scroll-area" style={{ maxHeight: 240, display: 'flex', flexDirection: 'column', gap: 6 }}>

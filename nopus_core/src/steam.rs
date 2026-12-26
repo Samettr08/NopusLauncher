@@ -21,6 +21,9 @@ pub struct LuaGameEntry {
     pub active_depots: Vec<String>,
     pub installed_on_system: bool,
     pub in_depotkeys: bool,
+    pub name: Option<String>,
+    pub exe_path: Option<String>,
+    pub install_dir: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -67,6 +70,8 @@ pub struct SteamAppLookup {
     pub matched_depots: Vec<depotkeys::DepotMatch>,
     pub installed_on_system: bool,
     pub in_lua: bool,
+    pub exe_path: String,
+    pub install_dir: String,
     pub message: String,
 }
 
@@ -301,6 +306,9 @@ pub fn scan_lua_games(steam_root: &Path, installed_ids: &HashSet<String>) -> Vec
             file_name,
             depot_count: active_depots.len(),
             active_depots,
+            name: None,
+            exe_path: None,
+            install_dir: None,
         });
     }
     out
@@ -458,16 +466,28 @@ pub fn lookup_steam_app(app_id: &str, steam_root: Option<&Path>) -> SteamAppLook
         .into_iter()
         .map(|g| g.app_id)
         .collect();
-    let installed_on_system = installed_set.contains(&clean_id);
+    let nopus_game = crate::nopus_engine::get_game(&clean_id);
+    let nopus_exe = nopus_game.as_ref().map(|g| g.exe_path.clone()).unwrap_or_default();
+    let nopus_dir = nopus_game.as_ref().map(|g| g.install_dir.clone()).unwrap_or_default();
+    let installed_on_system = installed_set.contains(&clean_id)
+        || (!nopus_exe.is_empty() && Path::new(&nopus_exe).exists());
 
     let lua_path = steam_root.map(|r| r.join("config").join("lua").join(format!("{}.lua", clean_id)));
-    let in_lua = lua_path.as_ref().is_some_and(|p| p.exists());
-    let active_lua_ids: HashSet<String> = lua_path
+    let in_lua = nopus_game.is_some() || lua_path.as_ref().is_some_and(|p| p.exists());
+    let mut active_lua_ids: HashSet<String> = lua_path
         .as_deref()
         .map(parse_lua_active_depots)
         .unwrap_or_default()
         .into_iter()
         .collect();
+    if let Some(ref ng) = nopus_game {
+        for d in &ng.dlcs {
+            active_lua_ids.insert(d.clone());
+        }
+        for d in &ng.depots {
+            active_lua_ids.insert(d.depot_id.clone());
+        }
+    }
 
     if clean_id.is_empty() || !clean_id.chars().all(|c| c.is_ascii_digit()) {
         return SteamAppLookup {
@@ -493,6 +513,8 @@ pub fn lookup_steam_app(app_id: &str, steam_root: Option<&Path>) -> SteamAppLook
             matched_depots: Vec::new(),
             installed_on_system,
             in_lua,
+            exe_path: nopus_exe,
+            install_dir: nopus_dir,
             message: "Geçerli bir sayısal Steam AppID girin.".into(),
         };
     }
@@ -556,6 +578,8 @@ pub fn lookup_steam_app(app_id: &str, steam_root: Option<&Path>) -> SteamAppLook
                         matched_depots,
                         installed_on_system,
                         in_lua,
+                        exe_path: nopus_exe,
+                        install_dir: nopus_dir,
                         message: "Steam Store detayı bulunamadı, AppID ile eklenebilir.".into(),
                     };
                 }
@@ -696,6 +720,8 @@ pub fn lookup_steam_app(app_id: &str, steam_root: Option<&Path>) -> SteamAppLook
                     matched_depots,
                     installed_on_system,
                     in_lua,
+                    exe_path: nopus_exe,
+                    install_dir: nopus_dir,
                     message: "Steam bilgisi alındı.".into(),
                 }
             }
@@ -722,6 +748,8 @@ pub fn lookup_steam_app(app_id: &str, steam_root: Option<&Path>) -> SteamAppLook
                 matched_depots,
                 installed_on_system,
                 in_lua,
+                exe_path: nopus_exe,
+                install_dir: nopus_dir,
                 message: format!("JSON hatası: {}", e),
             },
         },
@@ -748,6 +776,8 @@ pub fn lookup_steam_app(app_id: &str, steam_root: Option<&Path>) -> SteamAppLook
             matched_depots,
             installed_on_system,
             in_lua,
+            exe_path: nopus_exe,
+            install_dir: nopus_dir,
             message: format!("Steam API erişim hatası: {}", e),
         },
     }
